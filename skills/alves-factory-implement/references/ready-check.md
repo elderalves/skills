@@ -48,3 +48,7 @@ python <skill-dir>/scripts/ready.py --pr-ready <pr_ready> --decision <work-dir>/
 ```
 
 Pass each Risk flag of the Plan's front matter as `--risk-flag`. Leave out `--diff-review` only when the review left no `diff-review.json`; the result then says no diff review ran. `--pr-body` is required with `--checks`. Leave out `--evidence` only when no screenshots were published; any image in the body then keeps the draft. A dry run leaves out `--checks`, `--pr-body` and `--evidence`, and the result reports the local conditions. It prints `{"ready", "reasons"}`; the factory comment quotes the reasons. Exit 2 means an input is unusable: the PR stays a draft and the factory comment names the error.
+
+## Scoped UX acceptance
+
+A Plan originating from UX findings carries an approved `UX acceptance` contract. Add `--ux-contract <contract.json> --head <current git HEAD>` to the command above and include `audit.py accept` output as `verification.json.ux_acceptance`. Missing, failed or unverified acceptance, incomplete independent review, missing criterion ids, a different audit identity or a result for an older HEAD keeps the PR draft. A completed user task alone does not establish acceptance. Other Plans retain the existing ready policy. Owner promotion may waive the requirement while preserving the actual result.

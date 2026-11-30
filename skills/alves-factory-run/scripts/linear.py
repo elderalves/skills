@@ -3,7 +3,7 @@
 Needs a Linear personal API key: the LINEAR_ALVES_API_KEY environment variable, or a
 LINEAR_ALVES_API_KEY=... line in the factory home's .env (factory_home.py). Every command prints JSON.
 
-    python linear.py find-by-url <upstream-url>
+    python linear.py find-by-url <upstream-url> [--work]
     python linear.py get <issue>
     python linear.py create --team <name> --title <t> [--upstream-url <u>] [--upstream-title <t>] [--state <s>] [--project <name>] [--description-file <f>] [--label <l> ...] [--priority <0-4>]
     python linear.py link <issue> --url <u> --title <t>
@@ -29,6 +29,7 @@ import urllib.request
 from pathlib import Path
 
 from factory_home import factory_home
+from issue_kind import is_audit, require_implementation
 
 
 API_URL = "https://api.linear.app/graphql"
@@ -95,11 +96,17 @@ class Linear:
     def issue(self, ref):
         return self.gql(f"query($id: String!) {{ issue(id: $id) {{ {ISSUE_FIELDS} }} }}", {"id": ref})["issue"]
 
+    def work_issue(self, ref):
+        try:
+            return require_implementation(self.issue(ref))
+        except ValueError as error:
+            raise LinearError(str(error)) from error
+
     def find_by_url(self, url):
         """Every issue linked to url, oldest first, without repeats."""
         data = self.gql(
             "query($url: String!) { attachmentsForURL(url: $url, first: 50) "
-            "{ nodes { issue { id identifier url createdAt state { name } } } } }",
+            "{ nodes { issue { id identifier url createdAt description labels { nodes { name } } state { name } } } } }",
             {"url": url},
         )
         seen, issues = set(), []
@@ -161,7 +168,7 @@ class Linear:
         data = self.gql(
             "query($team: ID!, $project: String!, $states: [String!]) { issues(first: 250, filter: "
             "{ team: { id: { eq: $team } }, project: { name: { eqIgnoreCase: $project } }, "
-            "state: { name: { in: $states } } }) { nodes { id identifier url createdAt updatedAt state { name } "
+            "state: { name: { in: $states } } }) { nodes { id identifier description url createdAt updatedAt state { name } "
             "labels { nodes { name } } attachments { nodes { url title } } history(first: 100) { nodes { createdAt toState { name } } } "
             "comments(first: 250) { nodes { createdAt body } } } } }",
             {"team": self.team_id(team), "project": project, "states": list(states)},
@@ -177,6 +184,7 @@ class Linear:
                 "identifier": node["identifier"],
                 "url": node["url"],
                 "state": state,
+                "description": node.get("description"),
                 "updated_at": node["updatedAt"],
                 "entered_state_at": moves[-1] if moves else None,
                 "labels": [l["name"] for l in node["labels"]["nodes"]],
@@ -368,8 +376,11 @@ class Linear:
 def main(argv=None, linear=None):
     parser = argparse.ArgumentParser(description="The factory's record on Linear.")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("find-by-url").add_argument("url")
+    p = sub.add_parser("find-by-url")
+    p.add_argument("url")
+    p.add_argument("--work", action="store_true", help="exclude Audit tickets from implementation lookup")
     sub.add_parser("get").add_argument("issue")
+    sub.add_parser("get-work").add_argument("issue")
     p = sub.add_parser("create")
     p.add_argument("--team", required=True)
     p.add_argument("--title", required=True)
@@ -425,8 +436,12 @@ def main(argv=None, linear=None):
     try:
         if args.command == "find-by-url":
             result = linear.find_by_url(args.url)
+            if args.work:
+                result = [issue for issue in result if not is_audit(issue)]
         elif args.command == "get":
             result = linear.issue(args.issue)
+        elif args.command == "get-work":
+            result = linear.work_issue(args.issue)
         elif args.command == "create":
             description = read(args.description_file) if args.description_file else None
             result = linear.create(args.team, args.title, args.upstream_url, args.upstream_title,

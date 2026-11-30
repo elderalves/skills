@@ -24,6 +24,8 @@ The Plan's declared Risk flags are the `risk_flags` list in `PLAN.md`'s YAML fro
 
 ## Process
 
+**Audit boundary.** Before claiming, posting, changing state, filing upstream or promoting, read a supplied Factory ticket with `python ~/.agents/skills/alves-factory-run/scripts/linear.py get-work <ticket>`. An Audit ticket is not implementation work: stop with no writes and direct its requested review to `ux-validation`. This check also applies to direct invocation and owner promotion.
+
 1. **Prepare the round.** Confirm `ticket.md` and `PLAN.md` exist in `<work-dir>`; if either is missing, stop and report `blocked` with the missing path. Create `<work-dir>/round-<N>/reviews/`. When `N > 0`, the previous round's `round-<N-1>/decision.json` holds the Issues the Plan was revised against.
 
 2. **Seat the Council.** Read `--council` or the bundled default. Each lens's **seat** is its `target`: a T3 connection (`providerInstanceId`), an exact `model` and optional `options`. The lens mandates are:

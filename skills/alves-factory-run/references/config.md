@@ -41,6 +41,7 @@ Maps an Upstream ticket to the project the factory works in. Example: [projects.
   - `pr_ready`: optional; `draft` (the default) leaves every PR a draft until the owner promotes it, and `auto` lets the implementation run promote it when the ready check passes ([ready-check.md](../../alves-factory-implement/references/ready-check.md)). Only this switch is per project: the ready check's conditions are fixed.
   - `council`: optional; this project's Council seats, as the name of an entry in `councils` or an inline object.
   - `discovery`: optional; an object, which may be `{}`, that turns on the daily Discovery pass for this entry. See **Discovery** below.
+  - `ux_audit`: optional; the requested UX review's project publishing destination. `provider` is `notion` or `confluence`; `account` names the intended account; `parent_page` is explicit. Confluence additionally needs `site`, `space_id` or `space_key`, and `auth` credential-reference names. See [native UX publication](../../ux-validation/references/publication.md). This enables requested audit publishing, not scheduled reviews or a general PR UX gate.
 
 ## Discovery
 

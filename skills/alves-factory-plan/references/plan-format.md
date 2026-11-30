@@ -83,3 +83,7 @@ When Blockers remain after resolving ambiguity, `PLAN.md` holds only what the ow
 - **Approach**: the approach you would take, and how each Blocker's answer would change it.
 
 No tasks: they wait for the answers. A Blocker found during a Revise keeps the existing tasks and adds the blockers to the frontmatter.
+
+## UX acceptance for UX-origin work
+
+A source ticket carrying `UX-CANDIDATE` provenance requires a UX acceptance section: Audit ticket and original run/package, selected finding identities, objective criterion ids/descriptions, intended role/start state, a reproducible changed-build recipe and evidence needed to establish each criterion. Recheck freshness before planning. Save the identical structured contract as `ux-acceptance-contract.json` for publication on the Factory ticket; see [factory UX integration](../../ux-validation/references/factory-integration.md#plan-and-revalidate-approved-ux-work). The ordinary Evidence block remains required for rendered changes and is a separate check.

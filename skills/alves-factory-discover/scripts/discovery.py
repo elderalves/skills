@@ -69,6 +69,7 @@ sys.path.insert(0, str(RUN_SCRIPTS))
 import council  # noqa: E402  (also puts the review skill's gate on sys.path)
 import gate  # noqa: E402
 import linear as linear_mod  # noqa: E402
+from issue_kind import is_audit  # noqa: E402
 import project as project_mod  # noqa: E402
 from factory_home import factory_home  # noqa: E402
 from upstream import NOTES_HEADING  # noqa: E402  (where upstream.py ends the public part)
@@ -242,6 +243,7 @@ def since(day, clock):
 
 def open_backlog(tickets):
     return sum(1 for t in tickets if t.get("state") == BACKLOG
+               and not is_audit(t)
                and any(l.casefold() == DISCOVERED for l in t.get("labels") or []))
 
 

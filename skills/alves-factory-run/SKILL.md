@@ -24,7 +24,9 @@ Run one **planning run**: from an Upstream ticket to a Gate decision, with no hu
 
 ## Process
 
-1. **Resolve the project.** For a Factory ticket, read it with `linear.py get` (and, when it carries the `discovered` label, its comments with `linear.py comments`):
+**Audit boundary.** Before claiming, posting, changing state, filing upstream or promoting, read a supplied Factory ticket with `python ~/.agents/skills/alves-factory-run/scripts/linear.py get-work <ticket>`. An Audit ticket is not implementation work: stop with no writes and direct its requested review to `ux-validation`. This check also applies to direct invocation and owner promotion.
+
+1. **Resolve the project.** For a Factory ticket, read it with `linear.py get-work` (and, when it carries the `discovered` label, its comments with `linear.py comments`):
    - not carrying `discovered`, with an Upstream link: the upstream ref derived from it per [linear-record.md](references/linear-record.md);
    - carrying `discovered`, with the Upstream link the factory made: the upstream ref derived from that link. Only a factory-made link counts, per [trackers.md](references/trackers.md#filing-a-discovered-ticket): its derived ref is the one the latest factory `## Filed upstream` comment names, or, for a filing a dead run left half done, its title is exactly its derived ref and a factory `## Filing upstream` comment exists (step 2b finishes that filing). Any other link, even to the same tracker, is context the owner attached;
    - without one, in a Linear project that a `linear-project:` entry matches: it is a **Native ticket**, and its own identifier (`ALV-12`) is the upstream ref;
@@ -33,8 +35,8 @@ Run one **planning run**: from an Upstream ticket to a Gate decision, with no hu
 
    Resolve the project with `python <skill-dir>/scripts/project.py --ref <upstream-ref> --linear-project <the Factory ticket's Linear project>` (given an upstream ref: `--linear-project` only when the argument passed one; a Native ticket or a Discovered ticket awaiting filing: `--linear-project <its Linear project>` alone), per [references/config.md](references/config.md#resolving-the-project); exit `2` stops the run Blocked with its message, which names the candidates when the ref's prefix feeds several repos and no Linear project chose one. The **work dir** is `~/.alves-factory/runs/<upstream-ref, with / # : replaced by ->/`; leave it alone until step 2 has claimed the ticket, since a run that owns the ticket may be writing to it. A Discovered ticket awaiting filing has no ref to name it yet: its work dir waits for step 2b, except in a dry run, where its Factory identifier is the upstream ref from the start. Work in the current directory when it is a checkout of the project's repo (same `origin`), as the trigger left it: T3 Code starts each run in its own worktree, so never switch its branch. Otherwise use the `repo` the resolver printed. Resolve the run's GitHub account per [config.md](references/config.md#github-account) and `git fetch origin <base_branch>` with it, so an unreachable repo stops the run Blocked now rather than at push time. Record the checkout's `git rev-parse HEAD` as the **base commit**.
 
-2. **Claim the Factory ticket.** A Native ticket, or a Discovered ticket awaiting filing, is its own Factory ticket: skip the lookup and apply only the status rules below. Otherwise `linear.py find-by-url <upstream-url>`:
-   - none: `linear.py create` it in the `linear_team` and the entry's `linear_project`, with status Planning, then run `find-by-url` again; if an older ticket now exists, `mark-duplicate` yours `--of` it and exit;
+2. **Claim the Factory ticket.** A Native ticket, or a Discovered ticket awaiting filing, is its own Factory ticket: skip the lookup and apply only the status rules below. Otherwise `linear.py find-by-url <upstream-url> --work`:
+   - none: `linear.py create` it in the `linear_team` and the entry's `linear_project`, with status Planning, then run `find-by-url <upstream-url> --work` again; if an older ticket now exists, `mark-duplicate` yours `--of` it and exit;
    - more than one: `mark-duplicate` every ticket but the oldest, then continue with the oldest;
    - its status is Planning, Plan Review or In Progress: another run owns it; exit with no writes;
    - its status is anything but Ready (or new): this run has no trigger; exit with no writes;
@@ -56,7 +58,9 @@ Run one **planning run**: from an Upstream ticket to a Gate decision, with no hu
 
 3. **Read the Upstream ticket** per [references/trackers.md](references/trackers.md) into `<work-dir>/ticket.md`, adding the **Owner answers** from `linear.py comments` per [linear-record.md](references/linear-record.md#owner-answers). In a dry run, a Discovered ticket that was awaiting filing has no Upstream ticket to read: build `ticket.md` from the Factory ticket's own title and public part, as trackers.md reads a Native ticket.
 
-4. **Plan.** Invoke `alves-factory-plan` with the work dir. Publish both files: `linear.py put-doc --title Plan` and `--title Assumptions`. When it returns `blocked-on-owner`, go to **Escalate**.
+For a Factory ticket carrying `UX-CANDIDATE` provenance, export its private source before planning: `python ~/.agents/skills/ux-validation/scripts/factory_ux.py source --ticket <Factory-ticket> --out <work-dir>/ux-source.json`. Public Upstream text excludes Factory notes; this manifest is how the planner receives the Audit ticket, selected findings and recovery receipt. An incomplete source stops planning for recovery.
+
+4. **Plan.** Invoke `alves-factory-plan` with the work dir. Publish both files: `linear.py put-doc --title Plan` and `--title Assumptions`. When it returns `blocked-on-owner`, go to **Escalate**. For UX-origin work, also publish `ux-acceptance-contract.json` with `linear.py put-doc --title "UX acceptance"`; the Plan must contain the same criteria and source identity.
 
 5. **Review, gate, repeat.** Starting at revision `0`:
    1. Set Plan Review. Invoke `alves-factory-review` with the work dir, `--revision <N>`, `--council <work-dir>/council.json`, and the policy files from [config.md](references/config.md#policy-files).

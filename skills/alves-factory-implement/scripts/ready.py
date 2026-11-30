@@ -77,6 +77,13 @@ def check_verification(verification):
     process = verification["process_deviations"]
     if not isinstance(process, list) or not all(isinstance(p, str) and p.strip() for p in process):
         raise InputError("verification.process_deviations must be a list of sentences")
+    if "ux_acceptance" in verification:
+        ux = verification["ux_acceptance"]
+        if (not isinstance(ux, dict) or ux.get("result") not in {"pass", "fail", "unverified"}
+                or not isinstance(ux.get("criteria"), list)
+                or any(not isinstance(c, dict) or c.get("status") not in {"met", "unmet", "unverified"}
+                       for c in ux["criteria"])):
+            raise InputError("verification.ux_acceptance needs a valid result and criterion outcomes")
 
 
 def check_diff_review(review):
@@ -104,7 +111,7 @@ def check_ci(checks):
 
 
 def evaluate(pr_ready, decision, verification, checks, plan_risk_flags=(), diff_review=None,
-             pr_body=None, published=None):
+             pr_body=None, published=None, ux_contract=None, head=None):
     """Return {"ready", "reasons"}. Every condition is evaluated, so reasons lists all failures."""
     reasons = []
 
@@ -152,6 +159,30 @@ def evaluate(pr_ready, decision, verification, checks, plan_risk_flags=(), diff_
 
     reasons += [f"process deviation: {p}" for p in verification.get("process_deviations", [])]
 
+    ux = verification.get("ux_acceptance")
+    if ux_contract is not None or ux is not None:
+        if not isinstance(ux, dict):
+            reasons.append("approved UX acceptance has no revalidation result")
+        else:
+            if ux.get("result") != "pass":
+                reasons.append(f"UX acceptance is {ux.get('result', 'unverified')}")
+            if ux.get("reviewers_complete") is not True:
+                reasons.append("UX acceptance lacks both independent reviewer lenses")
+            if ux.get("source_verified") is not True:
+                reasons.append("UX acceptance lacks the verified original audit evidence")
+            if not head or ux.get("build") != head:
+                reasons.append("UX acceptance was not verified against the current branch head")
+            criteria = ux.get("criteria", [])
+            if not criteria or any(c.get("status") != "met" for c in criteria):
+                reasons.append("not every approved UX criterion was verified as met")
+            if ux_contract is not None:
+                expected = {c["id"] for c in ux_contract["criteria"]}
+                actual = [c.get("id") for c in criteria]
+                if set(actual) != expected or len(actual) != len(expected):
+                    reasons.append("UX acceptance does not cover the approved criterion ids")
+                if ux.get("audit_id") != ux_contract.get("audit_id"):
+                    reasons.append("UX acceptance belongs to a different audit")
+
     return {"ready": not reasons, "reasons": reasons or ["all conditions met"]}
 
 
@@ -166,6 +197,8 @@ def main(argv=None):
     parser.add_argument("--evidence", type=Path, help="publish_evidence.py's output; omit when none was published")
     parser.add_argument("--risk-flag", action="append", default=[], dest="risk_flags")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--ux-contract", type=Path, help="approved UX-origin acceptance contract")
+    parser.add_argument("--head", help="current git rev-parse HEAD; required for UX-origin work")
     args = parser.parse_args(argv)
 
     try:
@@ -191,12 +224,24 @@ def main(argv=None):
         published = read_json(args.evidence, "evidence") if args.evidence else None
         if published is not None:
             check_evidence(published)
+        ux_contract = read_json(args.ux_contract, "UX contract") if args.ux_contract else None
+        if ux_contract is not None:
+            if (not isinstance(ux_contract, dict) or not ux_contract.get("audit_id")
+                    or not isinstance(ux_contract.get("criteria"), list) or not ux_contract["criteria"]
+                    or any(not isinstance(c, dict) or not isinstance(c.get("id"), str)
+                           or not c["id"] for c in ux_contract["criteria"])):
+                raise InputError("UX contract needs audit_id and non-empty criteria with ids")
+            if not args.head:
+                raise InputError("--head is required with --ux-contract")
+            ids = [c["id"] for c in ux_contract["criteria"]]
+            if len(set(ids)) != len(ids):
+                raise InputError("UX contract criterion ids must be unique")
     except InputError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
 
     result = evaluate(args.pr_ready, decision, verification, checks, args.risk_flags, diff_review,
-                      pr_body, published)
+                      pr_body, published, ux_contract, args.head)
     text = json.dumps(result, indent=2)
     if args.out:
         args.out.write_text(text + "\n", encoding="utf-8")

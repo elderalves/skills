@@ -50,6 +50,7 @@ import github_account  # noqa: E402
 from factory_home import factory_home  # noqa: E402
 import project as project_mod  # noqa: E402
 import linear as linear_mod  # noqa: E402
+from issue_kind import is_audit  # noqa: E402
 import upstream as upstream_mod  # noqa: E402
 
 CONFIG = factory_home() / "projects.json"
@@ -106,6 +107,8 @@ def ticket_ref(ticket, entry):
     `owns_discovered`); its ref is the one of the Upstream link the factory made
     (upstream.factory_link), and until there is one, its Linear identifier. A link the owner
     attached for context is never its Upstream link."""
+    if is_audit(ticket):
+        return None
     match = entry["match"]
     if match.startswith(NATIVE):
         linked = list(filter(None, map(ref_from_url, ticket["attachment_urls"])))
@@ -182,6 +185,8 @@ def decide(projects, now, limits, pins=()):
 
 
 def actions_for_ticket(t, project, now, limits, actions, starts):
+    if is_audit(t):
+        return
     state = t["state"]
     entered = parse_time(t["entered_state_at"] or t["updated_at"])
     factory = [c for c in t["comments"] if c["from_factory"]]
@@ -424,7 +429,8 @@ def gather(entries, team, limits, linear, runner=github_account.run, triage_root
                 upstream.append({
                     "ref": ref,
                     "triage": triage_decision(ref, triage_root),
-                    "has_factory_ticket": bool(linear.find_by_url(f"https://{site}/browse/{ref}")),
+                    "has_factory_ticket": any(not is_audit(issue) for issue in
+                                              linear.find_by_url(f"https://{site}/browse/{ref}")),
                 })
         projects.append({"match": entry["match"], "tickets": tickets, "upstream": upstream})
     return projects, notes
@@ -477,7 +483,11 @@ def apply(sweep, linear, runner=github_account.run, which=shutil.which):
             except github_account.AccountError as error:
                 done.append({**action, "applied": False, "why": str(error)})
             continue
-        current = linear.issue(action["ticket"])["state"]["name"]
+        ticket = linear.issue(action["ticket"])
+        if is_audit(ticket):
+            done.append({**action, "applied": False, "why": "Audit ticket; implementation action skipped"})
+            continue
+        current = ticket["state"]["name"]
         if current != action["from_status"]:
             done.append({**action, "applied": False, "why": f"status is now {current}"})
             continue

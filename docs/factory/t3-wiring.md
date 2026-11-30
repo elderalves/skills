@@ -179,3 +179,7 @@ Wired so far: Gerador de Escala (A, B, E; Native, so no C) and AgileKit (`PCS-`,
 4. Move the ticket (or approve an escalation) to **Plan Approved**; Task B opens the PR and ends in Team Review (promoted by the ready check), In Review (a draft, with the reasons) or Blocked.
 5. For a draft: review it, then move the ticket to **Team Review**; Task D marks the PR ready and posts the Upstream comment.
 6. **Discovery:** run Task F once by hand; it files 0–3 Discovered tickets in Backlog. Move one to **Ready** and watch its Upstream ticket appear, then planning.
+
+## Requested UX audits
+
+`ux-validation` records requested audits with kind `factory:ux-audit` and a persistent description marker. Exclude these tickets from implementation event filters when editing those filters. The run/plan/review/implement entry points also use `linear.py get-work` before mutations; Sweep excludes the audit kind in both decision and apply paths, and Upstream filing refuses it. An Audit ticket moved to Ready or Team Review remains audit work. Only separate `discovered` candidate tickets use the existing Ready authorization and shared Backlog capacity. Requested feedback retrieval remains on demand; no schedule is added.

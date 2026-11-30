@@ -52,6 +52,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import github_account  # noqa: E402
 import linear as linear_mod  # noqa: E402
+from issue_kind import require_implementation  # noqa: E402
 import project as project_mod  # noqa: E402
 from factory_home import factory_home  # noqa: E402
 
@@ -457,7 +458,7 @@ def assign_if_unassigned(upstream, ref):
 
 def file_discovered(linear, upstream, issue_ref, now_iso):
     upstream.require_filing()
-    issue = linear.issue(issue_ref)
+    issue = require_implementation(linear.issue(issue_ref))
     comments = linear.comments(issue_ref)
     link = factory_link(upstream, issue["attachments"]["nodes"], comments)
     if link:
@@ -525,7 +526,7 @@ def main(argv=None, linear=None, run=None):
     except ConfigError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    except (UpstreamError, linear_mod.LinearError) as error:
+    except (UpstreamError, linear_mod.LinearError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     print(json.dumps(result, indent=2))

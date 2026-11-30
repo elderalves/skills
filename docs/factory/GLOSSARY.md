@@ -12,6 +12,10 @@ _Avoid_: my tracker, internal tracker, ticket source
 The ticket in the Factory tracker that holds the factory's record of one piece of work: its plan, reviews, decisions and outcome.
 _Avoid_: mirror ticket, shadow ticket, internal ticket
 
+**Audit ticket**:
+A Factory ticket recording a requested UX audit's execution, publication and feedback history, with links to any proposed implementation work.
+_Avoid_: Discovered ticket (for the audit itself), implementation ticket
+
 **Upstream tracker**:
 The project's own ticket tracker, which the factory does not control and touches only to read the work, to file a Discovered ticket the owner approved, and to report its conclusion.
 _Avoid_: real tracker, client tracker, ticket source, source tracker
@@ -31,7 +35,7 @@ A scheduled pass over one repo, through one Lens, that looks for improvements wo
 _Avoid_: improvement engine, scan, audit
 
 **Discovered ticket**:
-A Factory ticket that Discovery filed in Backlog, before any Upstream ticket exists. Once the owner moves it to Ready it is an ordinary Factory ticket, and the factory files its Upstream ticket when the project has an Upstream tracker; once the owner cancels it, it stays as the record that Discovery must not propose it again.
+A Factory ticket filed in Backlog from Discovery or a requested UX review, before any Upstream ticket exists. Once the owner moves it to Ready it is an ordinary Factory ticket, and the factory files its Upstream ticket when the project has an Upstream tracker; once the owner cancels it, it stays as the record that later proposals must respect.
 _Avoid_: proposal, suggestion, finding, improvement ticket
 
 **Lens**:
