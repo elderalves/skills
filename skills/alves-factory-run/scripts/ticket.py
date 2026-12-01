@@ -27,7 +27,8 @@ import upstream as upstream_mod
 from factory_home import factory_home
 
 DELIVERED_STATUSES = ("Ready For Deploy", "Done")
-PR_URL = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
+PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/\d+")
+ORIGIN = re.compile(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
 DECISION_HEADING = "## Needs your decision"
 
 
@@ -183,10 +184,25 @@ def github_read(tracker, ref):
     }
 
 
-def linked_prs(tracker, read, base_branch):
+def repo_slug(entry, run):
+    """owner/name of the entry's repo from its origin, lowercased, or None when unknown."""
+    repo = entry.get("repo")
+    if not repo:
+        return None
+    code, out = run(["git", "-C", str(Path(repo).expanduser()), "remote", "get-url", "origin"])
+    found = ORIGIN.search(out.strip()) if code == 0 else None
+    return found.group(1).lower() if found else None
+
+
+def linked_prs(tracker, read, base_branch, slug=None):
+    """PRs the ticket links; only one in the project's own repo, merged into its base branch, delivers it."""
     found = []
     texts = [read["description"]] + [c["body"] for c in read["comments"]]
-    for url in dict.fromkeys(m for t in texts for m in PR_URL.findall(t)):
+    links = dict.fromkeys((m.group(0), m.group(1).lower()) for t in texts for m in PR_URL.finditer(t))
+    for url, pr_repo in links:
+        if slug and pr_repo != slug:
+            found.append({"url": url, "other_repo": True})
+            continue
         try:
             pr = tracker.json_out("reading a linked PR", tracker.gh_any(
                 "gh pr view", "pr", "view", url, "--json", "state,mergedAt,baseRefName,url"))
@@ -223,7 +239,7 @@ def read(entry, ref, base_commit, run, linear=None, factory_ticket=None):
     statuses = {s.casefold() for s in (configured if isinstance(configured, list) else DELIVERED_STATUSES)}
     if tracker.type == "github":
         statuses = {"closed"}
-    prs = linked_prs(tracker, found, entry.get("base_branch") or "master")
+    prs = linked_prs(tracker, found, entry.get("base_branch") or "master", repo_slug(entry, run))
     delivered_by = ([f"status {found['status']}"] if found["status"].casefold() in statuses else [])
     delivered_by += [f"merged PR {pr['url']}" for pr in prs if pr.get("merged_into_base")]
     answers = owner_answers(linear.comments(factory_ticket)) if linear and factory_ticket else []

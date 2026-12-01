@@ -112,6 +112,20 @@ class ReadJira(unittest.TestCase):
                                      pr={"state": "MERGED", "baseRefName": "release", "url": "u"}))
         self.assertFalse(result["delivered"])
 
+    def test_pr_in_another_repo_is_not_delivered(self):
+        answers = responses(comments=jira_comments(PR_COMMENT),
+                            pr={"state": "MERGED", "baseRefName": "master", "url": "u"})
+        answers["git -C C:/r remote get-url origin"] = (0, "https://github.com/GridX/empower-widgets.git\n")
+        result = self.read(answers)
+        self.assertFalse(result["delivered"])
+        self.assertEqual(result["linked_prs"], [{"url": "https://github.com/GridX/ef/pull/525", "other_repo": True}])
+
+    def test_pr_in_the_projects_repo_matches_ignoring_case(self):
+        answers = responses(comments=jira_comments(PR_COMMENT),
+                            pr={"state": "MERGED", "baseRefName": "master", "url": "u"})
+        answers["git -C C:/r remote get-url origin"] = (0, "git@github.com:gridx/EF.git\n")
+        self.assertTrue(self.read(answers)["delivered"])
+
     def test_unreadable_pr_is_reported_not_fatal(self):
         answers = responses(comments=jira_comments(PR_COMMENT))
         answers["gh pr view"] = (1, "Could not resolve to a Repository")
