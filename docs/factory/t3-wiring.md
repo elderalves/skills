@@ -178,7 +178,7 @@ Wired so far: Gerador de Escala (A, B, E; Native, so no C) and AgileKit (`PCS-`,
 - The seven `alves-factory-*` skills visible to the orchestrator model (`~/.claude/skills/<skill>` linked to `~/.agents/skills/<skill>`: a junction on Windows, `ln -s` on Linux and macOS).
 - The project's `github_account` logged in to `gh`, and pinned in the repo's git config (`github_account.py <repo> --account <github_account> --pin`, [config.md](../../skills/alves-factory-run/references/config.md#account-pin)). Without the pin, a worktree task fails at "Workspace preparation failed … Git could not authenticate with the remote" whenever that account is not gh's active one. The sweep repairs a missing pin on its next pass.
 - For a Jira project: `acli` signed in to the project's `upstream.site` (`acli jira auth status`). `acli` holds one site for the whole machine, so only the projects on that site can run; a run on another site's project stops with both sites named.
-- Enable and authenticate in T3 every connection a Council seat uses. The default Council uses Codex (`gpt-6.2-sol`), Claude (`claude-opus-5-5`) and OpenCode Go Muse Spark 1.3 Contributor (through T3's `opencode` connection). Shared, named and per-project seats and Go billing routing are in [factory config](../../skills/alves-factory-run/references/config.md#council-targets); the optional model floor is in [policy files](../../skills/alves-factory-run/references/config.md#council-fidelity-and-model-floor).
+- Enable and authenticate in T3 every connection a Council seat uses. The default Council uses Codex (`gpt-6.1-terra`, medium reasoning), Claude (`claude-opus-5-5`) and OpenCode Go Muse Spark 1.3 Contributor (through T3's `opencode` connection). Shared, named and per-project seats and Go billing routing are in [factory config](../../skills/alves-factory-run/references/config.md#council-targets); the optional model floor is in [policy files](../../skills/alves-factory-run/references/config.md#council-fidelity-and-model-floor).
 
 ## First live test
 
@@ -188,3 +188,7 @@ Wired so far: Gerador de Escala (A, B, E; Native, so no C) and AgileKit (`PCS-`,
 4. Move the ticket (or approve an escalation) to **Plan Approved**; Task B opens the PR and ends in Team Review (promoted by the ready check), In Review (a draft, with the reasons) or Blocked.
 5. For a draft: review it, then move the ticket to **Team Review**; Task D marks the PR ready and posts the Upstream comment.
 6. **Discovery:** run Task F once by hand; it files 0–3 Discovered tickets in Backlog. Move one to **Ready** and watch its Upstream ticket appear, then planning.
+
+## Requested UX audits
+
+`ux-validation` records requested audits with kind `factory:ux-audit` and a persistent description marker. Exclude these tickets from implementation event filters when editing those filters. The run/plan/review/implement entry points also use `linear.py get-work` before mutations; Sweep excludes the audit kind in both decision and apply paths, and Upstream filing refuses it. An Audit ticket moved to Ready or Team Review remains audit work. Only separate `discovered` candidate tickets use the existing Ready authorization and shared Backlog capacity. Requested feedback retrieval remains on demand; no schedule is added.

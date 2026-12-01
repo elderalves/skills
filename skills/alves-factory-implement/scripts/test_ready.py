@@ -10,7 +10,7 @@ from pathlib import Path
 import ready
 
 
-DECISION = {"decision": "implement", "rule": "meets-bar", "risk_flags": []}
+DECISION = {"decision": "implement", "rule": "all-approve", "risk_flags": []}
 CLEAN = {"result": "clean", "pass": 0, "reasons": ["3 reviews, no major finding"]}
 URL = "https://github.com/acme/widgets/blob/" + "a" * 40 + "/docs-after.png?raw=true"
 PUBLISHED = {"commit": "a" * 40, "branch": "factory/PCS-1-evidence", "images": {"docs-after.png": URL}}
@@ -72,6 +72,8 @@ class Evaluate(unittest.TestCase):
         ("draft-only project", {"pr_ready": "draft"}, "pr_ready: draft"),
         ("owner approved an escalation", {"decision": {"decision": "escalate", "risk_flags": []}},
          "Gate decision: escalate"),
+        ("Closing Revise", {"decision": {"decision": "revise", "rule": "closing-revise", "closing": True,
+                                         "risk_flags": []}}, "Closing Revise"),
         ("Plan declares a strict flag", {"flags": ["dependency"]}, "Risk flag dependency"),
         ("reviewer added a flag", {"decision": {**DECISION, "risk_flags": ["large-change"]}},
          "Risk flag large-change"),

@@ -1,7 +1,16 @@
 """Apply the factory's policy to one Council round and write the Gate decision.
 
 Usage:
-    python gate.py <reviews-dir> --revision N --council FILE [--risk-flag ID ...] [--policy FILE ...] [--out FILE]
+    python gate.py <reviews-dir> --revision N --council FILE [--risk-flag ID ...] [--accept-flag ID ...]
+                   [--policy FILE ...] [--out FILE]
+    python gate.py <reviews-dir> --check [--revision N] [--policy FILE ...]
+    python gate.py --declared [--risk-flag ID ...] [--accept-flag ID ...] [--policy FILE ...]
+
+--revision is this run's round; every round above 0 is a Delta round, whose
+Issues must each carry a scope. --accept-flag names a Risk flag the owner
+accepted on the Factory ticket: it is judged as strict. --declared splits a
+Plan's declared flags by effective tier before any round, so the run can
+escalate a Plan with an escalate-tier flag without paying for a Council round.
 
 Every *.json file in <reviews-dir> is one Plan review. --council is the round's
 resolved Council: each review must come from its lens's configured connection
@@ -74,19 +83,19 @@ def check_policy(policy):
         raise PolicyError("policy.weights must be a non-empty object")
     if any(not is_number(w) or w < 0 for w in weights.values()) or sum(weights.values()) <= 0:
         raise PolicyError("policy.weights must be non-negative numbers with a positive sum")
-    implement = policy.get("implement", {})
+    retired = [k for k in ("implement", "escalate_below_average") if k in policy]
+    if retired:
+        raise PolicyError(f"policy.{retired[0]} was retired: the gate decides on votes, not scores "
+                          "(ADR 0019); a seat below policy.weak_below marks the Plan too weak")
+    if "min_providers" in policy:
+        raise PolicyError("policy.min_providers was replaced by min_models (distinct models, default 1)")
     numbers = [
         policy.get("min_reviews"),
         policy.get("min_models"),
-        policy.get("escalate_below_average"),
+        policy.get("weak_below"),
         policy.get("max_revisions"),
-        implement.get("min_average"),
-        implement.get("min_lowest"),
-        implement.get("max_spread"),
     ]
     strict = policy.get("strict", {})
-    if "min_providers" in policy:
-        raise PolicyError("policy.min_providers was replaced by min_models (distinct models, default 1)")
     if any(not is_number(n) for n in numbers + [strict.get("min_risk_score")]):
         raise PolicyError("policy is missing a numeric threshold")
     flags = policy.get("risk_flags", {})
@@ -99,10 +108,21 @@ def check_policy(policy):
         raise PolicyError("strict-tier Risk flags need a risk criterion in policy.weights")
 
 
-def flag_tier(policy, flag):
-    """A flag's tier: a plain-string or unknown flag is escalate, the safe default."""
+def flag_tier(policy, flag, accepted=()):
+    """A flag's tier: a plain-string or unknown flag is escalate, the safe default.
+
+    A known flag the owner accepted on the Factory ticket is judged as strict."""
     spec = policy.get("risk_flags", {}).get(flag)
+    if flag in accepted and flag in policy.get("risk_flags", {}):
+        return "strict"
     return spec.get("tier", "escalate") if isinstance(spec, dict) else "escalate"
+
+
+def declared_tiers(flags, policy, accepted=()):
+    """Split a Plan's declared flags by effective tier, before any Council round."""
+    tiers = {flag: flag_tier(policy, flag, accepted) for flag in flags}
+    return {"escalate": [f for f in flags if tiers[f] == "escalate"],
+            "strict": [f for f in flags if tiers[f] == "strict"]}
 
 
 def load_council(path):
@@ -134,8 +154,14 @@ def load_reviews(reviews_dir):
     return reviews, problems
 
 
-def validate_review(review, weights):
-    """Return a list of problems with one Plan review."""
+SCOPES = {"delta", "untouched"}
+
+
+def validate_review(review, weights, delta=False):
+    """Return a list of problems with one Plan review.
+
+    In a Delta round (`delta`) every Issue names its scope, and an `untouched` Issue,
+    found in text the Revise did not change, never counts toward the verdict."""
     if not isinstance(review, dict):
         return ["review is not a JSON object"]
     name = review.get("reviewer", "?")
@@ -162,7 +188,13 @@ def validate_review(review, weights):
     if any(not isinstance(i, dict) or not isinstance(i.get("minor", False), bool) for i in issues):
         problems.append(f"{name}: each issue must be an object whose minor field, when present, is true or false")
         return problems
-    major = [i for i in issues if not i.get("minor", False)]
+    if delta and any(i.get("scope") not in SCOPES for i in issues):
+        problems.append(f"{name}: in a Delta round each issue needs a scope of delta or untouched")
+        return problems
+    if not delta and any(i.get("scope") == "untouched" for i in issues):
+        problems.append(f"{name}: an untouched scope exists only in Delta rounds")
+        return problems
+    major = [i for i in issues if not i.get("minor", False) and i.get("scope") != "untouched"]
     verdict = review["verdict"]
     if verdict == "approve" and (major or blockers):
         problems.append(f"{name}: approve allows only minor issues and no blockers")
@@ -196,12 +228,13 @@ def council_mismatches(reviews, council):
     return found
 
 
-def evaluate(reviews, revision, plan_risk_flags, policy, council, load_problems=()):
+def evaluate(reviews, revision, plan_risk_flags, policy, council, load_problems=(), accepted_flags=()):
     """Apply the gate rules in order and return the decision record."""
     weights = policy["weights"]
+    delta = revision > 0
     problems = list(load_problems)
     for review in reviews:
-        problems.extend(validate_review(review, weights))
+        problems.extend(validate_review(review, weights, delta))
 
     valid = not problems
     summaries = []
@@ -228,7 +261,7 @@ def evaluate(reviews, revision, plan_risk_flags, policy, council, load_problems=
     spread = round(max(scores) - min(scores), 1) if scores else None
     models = {model_identity(s["model"]) for s in summaries}
     unknown_flags = [f for f in risk_flags if f not in policy.get("risk_flags", {})]
-    tiers = {f: flag_tier(policy, f) for f in risk_flags}
+    tiers = {f: flag_tier(policy, f, accepted_flags) for f in risk_flags}
     escalating = [f for f in risk_flags if tiers[f] == "escalate"]
     strict = [f for f in risk_flags if tiers[f] == "strict"]
 
@@ -238,6 +271,7 @@ def evaluate(reviews, revision, plan_risk_flags, policy, council, load_problems=
             "rule": rule,
             "reasons": reasons,
             "revision": revision,
+            "delta_round": delta,
             "plan_score": average,
             "lowest": lowest,
             "spread": spread,
@@ -247,6 +281,8 @@ def evaluate(reviews, revision, plan_risk_flags, policy, council, load_problems=
             "issues": issues,
             "risk_flags": risk_flags,
             "risk_flag_tiers": tiers,
+            "accepted_flags": sorted(accepted_flags),
+            "closing": False,
             "unknown_risk_flags": unknown_flags,
         }
 
@@ -266,15 +302,24 @@ def evaluate(reviews, revision, plan_risk_flags, policy, council, load_problems=
         return decide("escalate", "blockers", [f"{len(blockers)} Blocker(s) need the owner"])
     if escalating:
         return decide("escalate", "risk-flags", [f"Risk flag: {f}" for f in escalating])
-    # Rule 2: a strong, consistent, unanimous round; with strict-tier flags, every risk score
-    # must also reach the strict bar, and a round that misses only that goes to the owner,
-    # since every reviewer already approved and a revision has nothing to fix.
-    bar = policy["implement"]
-    if (average >= bar["min_average"] and lowest >= bar["min_lowest"]
-            and spread <= bar["max_spread"] and all(s["verdict"] == "approve" for s in summaries)):
-        reasons = [f"Plan score {average}, lowest {lowest}, spread {spread}, all approve"]
+    # Rule 2: a seat scoring below weak_below marks the Plan too weak to close at the cap:
+    # it revises while revisions remain, and goes to the owner at the cap.
+    weak = [f"{s['reviewer']} scored {s['score']}, below {policy['weak_below']}"
+            for s in summaries if s["score"] < policy["weak_below"]]
+    at_cap = revision >= policy["max_revisions"]
+    if weak:
+        if at_cap:
+            return decide("escalate", "too-weak-at-cap",
+                          weak + [f"Revision {revision} reached the cap of {policy['max_revisions']}"])
+        return decide("revise", "too-weak", weak)
+
+    # Rule 3: every seat approves, so no Blocker and no non-minor Issue is open. Scores don't
+    # gate, except that with strict-tier flags every risk score must reach the strict bar; a
+    # round that misses only that goes to the owner, since a revision has nothing to fix.
+    if all(s["verdict"] == "approve" for s in summaries):
+        reasons = [f"All {len(summaries)} seats approve (Plan score {average})"]
         if not strict:
-            return decide("implement", "meets-bar", reasons)
+            return decide("implement", "all-approve", reasons)
         floor = policy["strict"]["min_risk_score"]
         low = [f"{r.get('reviewer', '?')} scored risk {r['scores']['risk']}, strict bar is {floor}"
                for r in reviews if r["scores"]["risk"] < floor]
@@ -284,35 +329,52 @@ def evaluate(reviews, revision, plan_risk_flags, policy, council, load_problems=
         return decide("implement", "meets-strict-bar",
                       reasons + [f"Strict Risk flag: {f}, every risk score at least {floor}" for f in strict])
 
-    # Rule 3: too weak to revise, or out of revisions.
-    if average < policy["escalate_below_average"]:
-        return decide("escalate", "score-too-low",
-                      [f"Plan score {average} is below {policy['escalate_below_average']}"])
-    if revision >= policy["max_revisions"]:
-        return decide("escalate", "revision-cap",
-                      [f"Revision {revision} reached the cap of {policy['max_revisions']}"])
-
-    # Rule 4: close enough to fix.
-    reasons = [f"Plan score {average}, lowest {lowest}, spread {spread}"]
-    reasons += [f"{s['reviewer']} voted {s['verdict']}" for s in summaries if s["verdict"] != "approve"]
-    return decide("revise", "below-bar", reasons)
+    # Rule 4: open Issues. Below the cap the planner revises. At the cap a strict Plan goes to
+    # the owner; any other Plan gets a Closing Revise and then goes to Implement, no round.
+    votes = [f"{s['reviewer']} voted {s['verdict']}" for s in summaries if s["verdict"] != "approve"]
+    if at_cap:
+        cap = f"Revision {revision} reached the cap of {policy['max_revisions']}"
+        if strict:
+            return decide("escalate", "revision-cap",
+                          [cap] + [f"Strict Risk flag: {f}" for f in strict] + votes)
+        record = decide("revise", "closing-revise", [cap, "no Blocker is open"] + votes)
+        record["closing"] = True
+        return record
+    return decide("revise", "open-issues", votes)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Apply the factory policy to one Council round.")
-    parser.add_argument("reviews_dir", type=Path)
+    parser.add_argument("reviews_dir", type=Path, nargs="?")
     parser.add_argument("--revision", type=int,
-                        help="0 for the first Plan, 1 after the first Revise, and so on")
+                        help="this run's round: 0 for its first, 1 after its first Revise, and so on; "
+                             "every round above 0 is a Delta round")
     parser.add_argument("--risk-flag", action="append", default=[], dest="risk_flags",
                         help="a Risk flag the Plan declares; repeat for several")
     parser.add_argument("--policy", action="append", default=[],
                         help="a policy override file; repeat to layer several")
     parser.add_argument("--council", type=Path,
                         help="the round's resolved Council (round-N/council.json); required unless --check")
+    parser.add_argument("--accept-flag", action="append", default=[], dest="accepted_flags",
+                        help="a Risk flag the owner accepted on the Factory ticket (accept:<flag>); "
+                             "judged as strict; repeat for several")
+    parser.add_argument("--declared", action="store_true",
+                        help="only split the --risk-flag values by effective tier, as JSON, before any round")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--check", action="store_true",
                         help="only validate the reviews: print each problem, exit 1 when there is any")
     args = parser.parse_args(argv)
+
+    if args.declared:
+        try:
+            policy = load_policy(args.policy)
+        except PolicyError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+        print(json.dumps(declared_tiers(args.risk_flags, policy, args.accepted_flags)))
+        return 0
+    if args.reviews_dir is None:
+        parser.error("reviews_dir is required unless --declared is given")
 
     if args.check:
         if not args.reviews_dir.is_dir():
@@ -320,7 +382,7 @@ def main(argv=None):
         weights = load_policy(args.policy)["weights"]
         reviews, problems = load_reviews(args.reviews_dir)
         for review in reviews:
-            problems.extend(validate_review(review, weights))
+            problems.extend(validate_review(review, weights, (args.revision or 0) > 0))
         print("\n".join(problems) or "ok")
         return 1 if problems else 0
 
@@ -340,7 +402,7 @@ def main(argv=None):
         return 2
 
     reviews, problems = load_reviews(args.reviews_dir)
-    record = evaluate(reviews, args.revision, args.risk_flags, policy, council, problems)
+    record = evaluate(reviews, args.revision, args.risk_flags, policy, council, problems, args.accepted_flags)
     record["policy"] = policy
 
     out = args.out or args.reviews_dir.resolve().parent / "decision.json"

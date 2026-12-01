@@ -19,9 +19,11 @@ Run one **triage**: from an assigned Upstream ticket to a **Triage decision** of
 
 ## Process
 
+**Audit boundary.** Before claiming, posting, changing state, filing upstream or promoting, read a supplied Factory ticket with `python ~/.agents/skills/alves-factory-run/scripts/linear.py get-work <ticket>`. An Audit ticket is not implementation work: stop with no writes and direct its requested review to `ux-validation`. This check also applies to direct invocation and owner promotion.
+
 1. **List the candidate repos.** `python ../alves-factory-run/scripts/project.py --ref <upstream ref> --candidates`, per [config.md](../alves-factory-run/references/config.md#resolving-the-project). It prints every entry for the ref's prefix: one when the Upstream tracker feeds one repo, several when it feeds several (each with its own `linear_project`). It never matches a `linear-project:` entry: Native tickets start in Linear and skip triage. Keep its `warning:` lines (a candidate repo missing on this machine) for the record and the final reply. On exit `2`, reply with its message and stop.
 
-2. **Check for an existing Factory ticket.** `linear.py find-by-url <upstream-url>`. When one exists, the factory already tracks this ticket and the owner drives it from Linear: reply with its identifier and status, and stop.
+2. **Check for an existing Factory ticket.** `linear.py find-by-url <upstream-url> --work`. When one exists, the factory already tracks this ticket and the owner drives it from Linear: reply with its identifier and status, and stop.
 
 3. **Read the Upstream ticket** per [trackers.md](../alves-factory-run/references/trackers.md) into `~/.alves-factory/triage/<ref, with / # : replaced by ->/ticket.md`, emptying that directory first. A failed read stops triage (guardrails).
 

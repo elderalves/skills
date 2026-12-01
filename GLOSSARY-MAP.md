@@ -7,5 +7,6 @@
 
 ## Relationships
 
-- **UX Validation ↔ Software Factory**: independent; no shared terms
+- **UX Validation → Software Factory**: reviewed findings supply candidates for factory work; the project collaboration report is linked from the factory's execution record
+- **Software Factory → UX Validation**: selected improvements return for revalidation of the user task
 - **Software Factory → `software-factory` skill**: the factory reuses that skill's Task, Trigger, Run, Runner and Orchestrator vocabulary

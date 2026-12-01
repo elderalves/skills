@@ -9,12 +9,7 @@
   },
   "min_reviews": 3,
   "min_models": 1,
-  "implement": {
-    "min_average": 90,
-    "min_lowest": 85,
-    "max_spread": 10
-  },
-  "escalate_below_average": 75,
+  "weak_below": 75,
   "max_revisions": 2,
   "risk_flags": {
     "data-migration": {

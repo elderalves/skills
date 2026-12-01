@@ -1,21 +1,18 @@
-"""Resolve Council targets from bundled defaults, owner settings and one project.
+"""Resolve Council, Planner, and design Council seats from bundled defaults and project settings.
 
-    python council.py --project PCS- [--config ~/.alves-factory/projects.json] [--policy FILE ...] [--out FILE]
+    python council.py --project PCS- [--config ~/.alves-factory/projects.json] [--policy FILE ...]
+                      [--out FILE] [--planner-out FILE]
     python council.py --design --project PCS- [--policy FILE ...] [--out FILE]
 
-Layers, each replacing whole lenses: the bundled default Council, the top-level
-`council`, then the project entry's `council` (an inline object, or the name of
-an entry in the top-level `councils`). Every seat names its connection and exact
-model. Each --policy file is a gate policy layer, as passed to the review: when
+Council layers, each replacing whole lenses: the bundled default Council, the
+top-level `council`, then the project entry's `council` (an inline object, or the
+name of an entry in the top-level `councils`). Planner seats (`plan`, `revise`)
+resolve the same way from the bundled default planner, `planner`, and the entry's
+`planner` (inline, or a name in `planners`). Every seat names its connection and
+exact model; a Council seat may also carry `delta_options`, the options sent in
+Delta rounds. Each --policy file is a gate policy layer, as passed to the review: when
 the effective `min_models` is above 1 and the Council seats fewer distinct
 models, the run cannot pass, so this exits 2 before any review is paid for.
-
---design resolves the design Council instead, with seats product-designer,
-art-director and design-system: the bundled design default, the top-level
-`design_council`, then the entry's `design.council` (inline, or a name in the
-top-level `design_councils`). Its --policy files are design policy layers, and
-the design gate's own check applies: no excluded connection (Copilot) and at
-least the design policy's `min_models` distinct models (2 by default).
 
 Exit 2 on unusable config. Provider availability and model options are checked
 by the orchestrator at dispatch. An OpenCode model outside opencode-go/ is
@@ -35,7 +32,9 @@ import gate  # noqa: E402  (shares the gate's policy loading and model identity)
 from factory_home import factory_home  # noqa: E402
 
 DEFAULT_COUNCIL = REVIEW_SKILL / "assets" / "default-council.json"
+DEFAULT_PLANNER = Path(__file__).resolve().parents[2] / "alves-factory-plan" / "assets" / "default-planner.json"
 LENSES = {"requirements", "architecture", "testing-risk"}
+PLANNER_ROLES = {"plan", "revise"}
 DESIGN_REVIEW_SKILL = Path(__file__).resolve().parents[2] / "alves-factory-design-review"
 DEFAULT_DESIGN_COUNCIL = DESIGN_REVIEW_SKILL / "assets" / "default-council.json"
 DESIGN_SEATS = {"product-designer", "art-director", "design-system"}
@@ -57,17 +56,26 @@ def read_object(path):
     return value
 
 
-def validate_council(value, source, lenses=LENSES):
+def validate_options(options, name):
+    if (not isinstance(options, dict)
+            or any(not key.strip() or not isinstance(item, (str, bool)) for key, item in options.items())):
+        raise ConfigError(f"{name} must map option IDs to strings or booleans")
+
+
+def validate_seats(value, source, roles, keyed_by, plural, delta=False):
+    """Check one layer of seats keyed by `roles`; Council seats (`delta`) may add delta_options."""
     if not isinstance(value, dict):
-        raise ConfigError(f"{source} must be an object keyed by reviewer lens")
-    if value.keys() - lenses:
-        raise ConfigError(f"{source}: unknown lenses {sorted(value.keys() - lenses)}")
-    for lens, seat in value.items():
-        name = f"{source}.{lens}"
+        raise ConfigError(f"{source} must be an object keyed by {keyed_by}")
+    if value.keys() - roles:
+        raise ConfigError(f"{source}: unknown {plural} {sorted(value.keys() - roles)}")
+    allowed = {"target", "delta_options"} if delta else {"target"}
+    for role, seat in value.items():
+        name = f"{source}.{role}"
         if isinstance(seat, dict) and "provider" in seat:
             raise ConfigError(f"{name}.provider was removed; the connection is target.providerInstanceId")
-        if not isinstance(seat, dict) or seat.keys() != {"target"}:
-            raise ConfigError(f"{name} needs exactly a target")
+        if not isinstance(seat, dict) or "target" not in seat or seat.keys() - allowed:
+            raise ConfigError(f"{name} needs a target and optional delta_options" if delta
+                              else f"{name} needs exactly a target")
         target = seat["target"]
         if not isinstance(target, dict) or target.keys() - TARGET_FIELDS:
             raise ConfigError(f"{name}.target accepts providerInstanceId, model and options")
@@ -75,38 +83,51 @@ def validate_council(value, source, lenses=LENSES):
             if not isinstance(target.get(field), str) or not target[field].strip():
                 raise ConfigError(f"{name}.target.{field} must be a non-empty string")
         if "options" in target:
-            options = target["options"]
-            if (not isinstance(options, dict)
-                    or any(not key.strip() or not isinstance(item, (str, bool))
-                           for key, item in options.items())):
-                raise ConfigError(f"{name}.target.options must map option IDs to strings or booleans")
+            validate_options(target["options"], f"{name}.target.options")
+        if "delta_options" in seat:
+            validate_options(seat["delta_options"], f"{name}.delta_options")
 
 
-def project_council(config, entry, project_match, design=False):
-    """Return (source, council) for the entry's own layer: inline, named or absent."""
-    if design:
-        block = entry.get("design", {})
-        if not isinstance(block, dict):
-            raise ConfigError(f"projects[{project_match}].design must be an object")
-        chosen, field, named = block.get("council", {}), "design.council", "design_councils"
-    else:
-        chosen, field, named = entry.get("council", {}), "council", "councils"
+def validate_council(value, source):
+    validate_seats(value, source, LENSES, "reviewer lens", "lenses", delta=True)
+
+
+def project_layer(config, entry, project_match, key, named_key, label):
+    """Return (source, layer) for the entry's own layer of `key`: inline, named or absent."""
+    chosen = entry.get(key, {})
     if not isinstance(chosen, str):
-        return f"projects[{project_match}].{field}", chosen
-    councils = config.get(named, {})
+        return f"projects[{project_match}].{key}", chosen
+    named = config.get(named_key, {})
+    if not isinstance(named, dict):
+        raise ConfigError(f"{named_key} must be an object of named {label}")
+    if chosen not in named:
+        raise ConfigError(f"projects[{project_match}].{key} names {chosen!r}, "
+                          f"which is not in {named_key} ({sorted(named) or 'none defined'})")
+    return f"{named_key}.{chosen}", named[chosen]
+
+
+def project_council(config, entry, project_match):
+    return project_layer(config, entry, project_match, "council", "councils", "Councils")
+
+
+def project_design_council(config, entry, project_match):
+    block = entry.get("design", {})
+    if not isinstance(block, dict):
+        raise ConfigError(f"projects[{project_match}].design must be an object")
+    chosen = block.get("council", {})
+    if not isinstance(chosen, str):
+        return f"projects[{project_match}].design.council", chosen
+    councils = config.get("design_councils", {})
     if not isinstance(councils, dict):
-        raise ConfigError(f"{named} must be an object of named Councils")
+        raise ConfigError("design_councils must be an object of named Councils")
     if chosen not in councils:
-        raise ConfigError(f"projects[{project_match}].{field} names {chosen!r}, "
-                          f"which is not in {named} ({sorted(councils) or 'none defined'})")
-    return f"{named}.{chosen}", councils[chosen]
+        raise ConfigError(f"projects[{project_match}].design.council names {chosen!r}, "
+                          f"which is not in design_councils ({sorted(councils) or 'none defined'})")
+    return f"design_councils.{chosen}", councils[chosen]
 
 
-def resolve(config, project_match, policy=None, warnings=None, linear_project=None, design=False):
-    """Merge the Council layers; check them against `policy`; append billing warnings.
-
-    Entries sharing one match are told apart by `linear_project` (compared ignoring case).
-    With design=True, resolve the design Council and check it with the design gate."""
+def select_entry(config, project_match, linear_project=None):
+    """The one projects.json entry with this match (told apart by `linear_project`, ignoring case)."""
     projects = config.get("projects")
     if not isinstance(projects, list) or any(not isinstance(p, dict) for p in projects):
         raise ConfigError("projects must be a list of objects")
@@ -117,16 +138,55 @@ def resolve(config, project_match, policy=None, warnings=None, linear_project=No
     if len(matches) != 1:
         which = f"{project_match!r}" + (f" in Linear project {linear_project!r}" if linear_project else "")
         raise ConfigError(f"project match {which} must select exactly one entry; found {len(matches)}")
-    default, shared, lenses = ((DEFAULT_DESIGN_COUNCIL, "design_council", DESIGN_SEATS) if design
-                               else (DEFAULT_COUNCIL, "council", LENSES))
-    council = read_object(default)
+    return matches[0]
+
+
+def resolve(config, project_match, policy=None, warnings=None, linear_project=None, design=False):
+    """Merge the Council layers; check them against `policy`; append billing warnings.
+
+    Entries sharing one match are told apart by `linear_project` (compared ignoring case)."""
+    if design:
+        return resolve_design(config, project_match, policy, warnings, linear_project)
+    entry = select_entry(config, project_match, linear_project)
+    council = read_object(DEFAULT_COUNCIL)
     sources = {}
-    for source, layer in (("defaults", council), (shared, config.get(shared, {})),
-                          project_council(config, matches[0], project_match, design)):
-        validate_council(layer, source, lenses)
+    for source, layer in (("defaults", council), ("council", config.get("council", {})),
+                          project_council(config, entry, project_match)):
+        validate_council(layer, source)
         council = {**council, **copy.deepcopy(layer)}
         sources.update(dict.fromkeys(layer, source))
-    if design and policy is not None:
+    if policy is not None:
+        check_model_floor(council, sources, policy["min_models"])
+    if warnings is not None:
+        warnings.extend(billing_warnings(council, sources))
+    return council
+
+
+def resolve_planner(config, project_match, linear_project=None, warnings=None):
+    """Merge the Planner layers (bundled default, `planner`, the entry's own); append billing warnings."""
+    entry = select_entry(config, project_match, linear_project)
+    planner = read_object(DEFAULT_PLANNER)
+    sources = {}
+    for source, layer in (("defaults", planner), ("planner", config.get("planner", {})),
+                          project_layer(config, entry, project_match, "planner", "planners", "Planners")):
+        validate_seats(layer, source, PLANNER_ROLES, "role", "roles")
+        planner = {**planner, **copy.deepcopy(layer)}
+        sources.update(dict.fromkeys(layer, source))
+    if warnings is not None:
+        warnings.extend(billing_warnings(planner, sources))
+    return planner
+
+
+def resolve_design(config, project_match, policy=None, warnings=None, linear_project=None):
+    entry = select_entry(config, project_match, linear_project)
+    council = read_object(DEFAULT_DESIGN_COUNCIL)
+    sources = {}
+    for source, layer in (("defaults", council), ("design_council", config.get("design_council", {})),
+                          project_design_council(config, entry, project_match)):
+        validate_seats(layer, source, DESIGN_SEATS, "reviewer lens", "lenses")
+        council = {**council, **copy.deepcopy(layer)}
+        sources.update(dict.fromkeys(layer, source))
+    if policy is not None:
         try:
             design_gate().check_council(council, policy, "the resolved design Council")
         except design_gate().PolicyError as error:
@@ -134,15 +194,13 @@ def resolve(config, project_match, policy=None, warnings=None, linear_project=No
                                f"{council[lens]['target']['providerInstanceId']} ({sources[lens]})"
                                for lens in sorted(council))
             raise ConfigError(f"{error}: {seated}") from error
-    elif policy is not None:
-        check_model_floor(council, sources, policy["min_models"])
     if warnings is not None:
         warnings.extend(billing_warnings(council, sources))
     return council
 
 
 def design_gate():
-    """The design review's gate module, which owns the design policy and Council checks."""
+    """Load the design review's policy and Council gate module."""
     if "design_gate" not in sys.modules:
         sys.path.insert(0, str(DESIGN_REVIEW_SKILL / "scripts"))
     import design_gate as module
@@ -181,23 +239,32 @@ def main(argv=None):
                         help="a gate policy layer, as passed to the review; repeat to layer several")
     parser.add_argument("--design", action="store_true",
                         help="resolve the design Council; --policy files are then design policy layers")
-    parser.add_argument("--out", type=Path, help="write the resolved config into the run's work dir")
+    parser.add_argument("--out", type=Path, help="write the resolved Council into the run's work dir")
+    parser.add_argument("--planner-out", type=Path, help="write the resolved Planner seats into the run's work dir")
     args = parser.parse_args(argv)
-    policy_errors = (gate.PolicyError, design_gate().PolicyError)
     try:
-        policy = (design_gate() if args.design else gate).load_policy(args.policy)
         warnings = []
-        result = resolve(read_object(args.config), args.project, policy, warnings, args.linear_project,
-                         design=args.design)
+        config = read_object(args.config)
+        if args.design:
+            policy = design_gate().load_policy(args.policy)
+            result = resolve_design(config, args.project, policy, warnings, args.linear_project)
+            planner = None
+        else:
+            policy = gate.load_policy(args.policy)
+            result = resolve(config, args.project, policy, warnings, args.linear_project)
+            planner = resolve_planner(config, args.project, args.linear_project, warnings)
         output = json.dumps(result, indent=2) + "\n"
         if args.out:
             args.out.write_text(output, encoding="utf-8")
-    except (ConfigError, OSError) + policy_errors as error:
+        if args.planner_out and planner is not None:
+            args.planner_out.write_text(json.dumps(planner, indent=2) + "\n", encoding="utf-8")
+    except (ConfigError, gate.PolicyError, OSError, design_gate().PolicyError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     for warning in warnings:
         print(f"warning: {warning}", file=sys.stderr)
-    print(output, end="")
+    # With --out the run keeps only the path in its context; the seats are in the file.
+    print("\n".join(str(path) for path in (args.out, args.planner_out) if path) if args.out else output.rstrip())
     return 0
 
 

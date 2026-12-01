@@ -12,6 +12,30 @@ A scoped review that attempts a task in the running product from the intended us
 
 One attempt to validate the UX of a scoped task, with its recorded outcome, walkthrough, and findings.
 
+**Revalidation**:
+A new validation run that repeats an earlier user task against a changed product to assess whether selected findings were addressed.
+_Avoid_: assessment revision (when new walkthrough evidence is captured), resolved comment
+
+**Report destination**:
+The project's chosen collaboration home for published UX reports and discussion of their findings.
+_Avoid_: audit hub, report platform
+
+**Published report**:
+A shareable presentation of a validation run in its project's Report destination, with findings and supporting evidence.
+_Avoid_: audit page, Figma report (for a destination-independent report)
+
+**Review feedback**:
+Human comments, replies and edits responding to a published report or its findings.
+_Avoid_: approval (for a comment alone), instruction (for a comment alone)
+
+**Assessment revision**:
+A later assessment of a validation run's findings that preserves the earlier assessment and explains what changed and why.
+_Avoid_: overwritten finding, new validation run (when no new walkthrough occurred)
+
+**Audit package**:
+The recoverable record of a validation run, including its structured findings, original evidence and assessment history.
+_Avoid_: report page, screenshot archive
+
 **Figma audit report**
 
 An editable presentation of a validation run that includes the task outcome, findings grouped by category, supporting evidence, and an Action Plan.

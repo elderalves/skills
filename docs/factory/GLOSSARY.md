@@ -12,6 +12,10 @@ _Avoid_: my tracker, internal tracker, ticket source
 The ticket in the Factory tracker that holds the factory's record of one piece of work: its plan, reviews, decisions and outcome.
 _Avoid_: mirror ticket, shadow ticket, internal ticket
 
+**Audit ticket**:
+A Factory ticket recording a requested UX audit's execution, publication and feedback history, with links to any proposed implementation work.
+_Avoid_: Discovered ticket (for the audit itself), implementation ticket
+
 **Upstream tracker**:
 The project's own ticket tracker, which the factory does not control and touches only to read the work, to file a Discovered ticket the owner approved, and to report its conclusion.
 _Avoid_: real tracker, client tracker, ticket source, source tracker
@@ -31,7 +35,7 @@ A scheduled pass over one repo, through one Lens, that looks for improvements wo
 _Avoid_: improvement engine, scan, audit
 
 **Discovered ticket**:
-A Factory ticket that Discovery filed in Backlog, before any Upstream ticket exists. Once the owner moves it to Ready it is an ordinary Factory ticket, and the factory files its Upstream ticket when the project has an Upstream tracker; once the owner cancels it, it stays as the record that Discovery must not propose it again.
+A Factory ticket filed in Backlog from Discovery or a requested UX review, before any Upstream ticket exists. Once the owner moves it to Ready it is an ordinary Factory ticket, and the factory files its Upstream ticket when the project has an Upstream tracker; once the owner cancels it, it stays as the record that later proposals must respect.
 _Avoid_: proposal, suggestion, finding, improvement ticket
 
 **Lens**:
@@ -68,6 +72,18 @@ _Avoid_: spec, design, proposal
 One reviewer's evaluation of one revision of a Plan, scoring each rubric criterion against evidence and naming its Blockers and Issues.
 _Avoid_: council review, vote
 
+**Delta round**:
+A Council round after a Revise, in which every seat checks only the previous round's Issues, the planner's Declines and the parts of the Plan the Revise changed. A new Issue in text the Revise left untouched can't stop the Plan.
+_Avoid_: re-review, follow-up round
+
+**Closing Revise**:
+The Revise a run makes when the revision cap is reached with no Blocker open: it fixes or declines every open Issue, and the Plan goes to Implement with no further Council round.
+_Avoid_: final round, last pass
+
+**Planner seat**:
+The T3 connection and exact model configured to write a project's Plans (the plan seat) or to revise them (the revise seat).
+_Avoid_: planner model, planning target
+
 **Council**:
 The set of independent reviewers who each review the same revision in one round: of a Plan, of a diff, or of a design. A design Council has its own seats and rubric.
 _Avoid_: panel, review board, design council (as a separate body)
@@ -81,7 +97,7 @@ The minimum number of distinct models a Council round must include (`min_models`
 _Avoid_: provider diversity, single-provider policy
 
 **Plan score**:
-The weighted rubric result computed from a round's Plan reviews. It measures how well grounded and complete a Plan is, not the probability that it succeeds.
+The weighted rubric result computed from a round's Plan reviews. It measures how well grounded and complete a Plan is, not the probability that it succeeds. It is a trend on the record; only a Plan with strict-tier flags must reach a score bar, and a seat scoring below 75 marks a Plan too weak to close at the cap.
 _Avoid_: confidence, confidence score
 
 **Blocker**:
@@ -89,19 +105,27 @@ A material product or business question in a Plan that only the factory's owner 
 _Avoid_: open question, unknown
 
 **Issue**:
-A defect in a Plan that the planner can fix without the owner's input.
+A defect in a Plan that the planner can fix without the owner's input. The planner may instead decline it with evidence (Known pre-existing behaviour, work beyond the ticket, or not a defect); a Decline stands unless the seat re-raises the Issue in the next round.
 _Avoid_: finding, comment, nit
+
+**Known pre-existing**:
+Behaviour the base commit already has, which a Plan neither causes nor makes worse. It is listed in the Plan for the owner to file separately, and is never an Issue or a Blocker for that Plan.
+_Avoid_: existing bug, legacy issue, out of scope (alone)
 
 **Risk flag**:
 A declared property of a Plan, such as a data migration or an auth change, that raises the bar the Plan must clear. An **escalate** flag sends the Plan to the owner before any code; a **strict** flag lets it pass on its own only when every reviewer approves and every risk score reaches the strict bar.
 _Avoid_: high risk, danger
 
+**Accepted flag**:
+An escalate-tier Risk flag that the owner has accepted for one Factory ticket. For that ticket's Plans, it raises the bar the way a strict flag does, instead of sending the Plan to the owner.
+_Avoid_: override, waiver
+
 **Gate decision**:
-The outcome of a Council round under the factory's policy: Implement, Revise or Escalate.
+The outcome of a Council round under the factory's policy: Implement, Revise or Escalate. It turns on the seats' votes, which follow from their Blockers and non-minor Issues, not on the Plan score.
 _Avoid_: verdict, approval, routing
 
 **Escalation**:
-A Gate decision that hands a Plan to the owner, with its Blockers, to answer on the Factory ticket.
+A Gate decision that hands a Plan to the owner, with its Blockers, to answer on the Factory ticket. Only Blockers, escalate-tier Risk flags, a strict Plan that misses its bar, or a Plan too weak to close become an Escalation; an Issue never becomes an owner question.
 _Avoid_: human review, handoff
 
 ## Implementation
@@ -197,3 +221,17 @@ _Avoid_: timeout, TTL
 **Trigger owner**:
 The one Runner whose scheduled tasks receive a project's triggers: its webhooks point there and its sweep runs there. Any Runner may be able to run a project, but each project has exactly one Trigger owner at a time, so no ticket is acted on twice.
 _Avoid_: main machine, factory machine, the runner (alone)
+
+## Mention replies
+
+**Upstream mention**:
+A comment on an Upstream ticket that mentions the factory's owner.
+_Avoid_: tag, ping, Jira mention
+
+**Mention reply**:
+The factory's comment answering one Upstream mention, posted as the owner.
+_Avoid_: auto-reply, bot response, Jira reply
+
+**Reply Council**:
+The set of independent reviewers who each judge the same Mention reply draft for accuracy in one round.
+_Avoid_: council review, validation council, accuracy panel
