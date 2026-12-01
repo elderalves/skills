@@ -17,7 +17,7 @@ def issue(criterion, problem, minor=False, **extra):
 
 def decision(**fields):
     record = {
-        "decision": "revise", "rule": "below-bar",
+        "decision": "revise", "rule": "open-issues",
         "reasons": ["Plan score 93.3, lowest 92.6, spread 1.6", "requirements voted revise"],
         "revision": 0, "plan_score": 93.3, "lowest": 92.6, "spread": 1.6,
         "reviews": [
@@ -37,7 +37,7 @@ class Render(unittest.TestCase):
         text = summary.render(decision())
         self.assertIn("| requirements | gpt-6.2-sol (codex) | 94.2 | revise |", text)
         self.assertIn("**Plan score** 93.3 · **lowest** 92.6 · **spread** 1.6", text)
-        self.assertIn("**Gate decision: revise** (rule `below-bar`)", text)
+        self.assertIn("**Gate decision: revise** (rule `open-issues`)", text)
         self.assertIn("- requirements voted revise", text)
         self.assertIn("**Blockers:** none.", text)
         self.assertIn("**Failed reviewers:** none.", text)

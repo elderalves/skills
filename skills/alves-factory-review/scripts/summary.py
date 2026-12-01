@@ -41,7 +41,7 @@ def render(record, failed=None):
         lines.append(f"| {review['reviewer']} | {review['model']} ({review['provider_instance']}) "
                      f"| {review['score']} | {review['verdict']} |")
     lines += ["", f"**Plan score** {record.get('plan_score')} · **lowest** {record.get('lowest')} "
-                  f"· **spread** {record.get('spread')}"]
+                  f"· **spread** {record.get('spread')} (a trend: the gate decides on votes)"]
     lines += ["", f"**Gate decision: {record['decision']}** (rule `{record['rule']}`)"]
     lines += [f"- {reason}" for reason in record.get("reasons", [])]
 

@@ -28,45 +28,56 @@ MAJOR = {"criterion": "testing", "problem": "p", "evidence": "e", "fix": "f"}
 BLOCKER = {"question": "Q?", "why_owner": "w", "evidence": "e"}
 
 
-def review(score=95, lens="architecture", verdict="approve", seated=COUNCIL, **fields):
-    """A review from the lens's seat, consistent with its verdict unless fields say otherwise."""
+def review(score=95, lens="architecture", verdict="approve", seated=COUNCIL, scope=None, **fields):
+    """A review from the lens's seat, consistent with its verdict unless fields say otherwise.
+    scope marks the default Issue of a revise vote, as a Delta round requires."""
     scores = {criterion: score for criterion in POLICY["weights"]}
     scores.update(fields.pop("scores", {}))
     defaults = {"blockers": [BLOCKER] if verdict == "escalate" else [],
-                "issues": [MAJOR] if verdict == "revise" else []}
+                "issues": [{**MAJOR, **({"scope": scope} if scope else {})}] if verdict == "revise" else []}
     target = seated[lens]["target"]
     return {"reviewer": lens, "provider_instance": target["providerInstanceId"],
             "model": target["model"], "verdict": verdict,
             "scores": scores, "risk_flags": [], **defaults, **fields}
 
 
-def council(*scores, verdicts=None, seated=COUNCIL, **fields):
+def council(*scores, verdicts=None, seated=COUNCIL, scope=None, **fields):
     verdicts = verdicts or ["approve"] * len(scores)
-    return [review(s, LENSES[i % 3], verdicts[i], seated, **fields) for i, s in enumerate(scores)]
+    return [review(s, LENSES[i % 3], verdicts[i], seated, scope, **fields) for i, s in enumerate(scores)]
+
+
+def delta(*scores, verdicts=None, **fields):
+    """A Delta round's Council: each revise vote carries a delta-scoped major Issue."""
+    return council(*scores, verdicts=verdicts, scope="delta", **fields)
 
 
 CASES = [
     # (name, reviews, revision, plan risk flags, expected decision, expected rule)
-    ("strong unanimous round", council(95, 92, 90), 0, [], "implement", "meets-bar"),
-    ("exactly on every threshold", council(90, 85, 95), 0, [], "implement", "meets-bar"),
-    ("high average but one low reviewer", council(98, 98, 60), 0, [], "revise", "below-bar"),
-    ("one low reviewer at the cap", council(98, 98, 60), 2, [], "escalate", "revision-cap"),
-    ("one reviewer below lowest bar", council(98, 98, 84), 0, [], "revise", "below-bar"),
-    ("spread too wide", council(100, 100, 89), 0, [], "revise", "below-bar"),
+    ("unanimous approval implements", council(95, 92, 90), 0, [], "implement", "all-approve"),
+    ("approval implements whatever the average", council(85, 80, 78), 0, [], "implement", "all-approve"),
+    ("a wide spread doesn't stop an approved Plan", council(100, 100, 76), 0, [], "implement", "all-approve"),
     ("good scores but a revise vote", council(95, 95, 95, verdicts=["approve", "revise", "approve"]),
-     0, [], "revise", "below-bar"),
-    ("middling round", council(85, 82, 80), 0, [], "revise", "below-bar"),
-    ("middling round at the cap", council(85, 82, 80), 2, [], "escalate", "revision-cap"),
-    ("strong round at the cap still implements", council(95, 95, 95), 2, [], "implement", "meets-bar"),
-    ("weak round", council(70, 72, 74), 0, [], "escalate", "score-too-low"),
+     0, [], "revise", "open-issues"),
+    ("open Issues revise below the cap", delta(85, 82, 80, verdicts=["approve", "revise", "approve"]),
+     1, [], "revise", "open-issues"),
+    ("open Issues at the cap get a Closing Revise", delta(89, 85, 91, verdicts=["approve", "revise", "approve"]),
+     2, [], "revise", "closing-revise"),
+    ("a seat below 75 revises", council(98, 98, 60), 0, [], "revise", "too-weak"),
+    ("a seat below 75 revises even when it approves", council(95, 95, 74), 0, [], "revise", "too-weak"),
+    ("a seat below 75 at the cap escalates", delta(98, 98, 60, verdicts=["approve", "approve", "revise"]),
+     2, [], "escalate", "too-weak-at-cap"),
+    ("exactly 75 is not too weak", council(75, 75, 75), 0, [], "implement", "all-approve"),
+    ("an approved round at the cap implements", council(95, 95, 95), 2, [], "implement", "all-approve"),
     ("a reviewer escalates", council(95, 95, 95, verdicts=["approve", "approve", "escalate"]),
      0, [], "escalate", "blockers"),
     ("a Blocker", council(95, 95)[:2] + [review(95, "testing-risk", "escalate")],
      0, [], "escalate", "blockers"),
     ("Issues alone never escalate", council(85, 85, 85, verdicts=["revise"] * 3),
-     0, [], "revise", "below-bar"),
+     0, [], "revise", "open-issues"),
+    ("Issues alone never escalate at the cap", delta(85, 85, 85, verdicts=["revise"] * 3),
+     2, [], "revise", "closing-revise"),
     ("approve with minor Issues implements", council(95, 95, 95, issues=[{**MAJOR, "minor": True}]),
-     0, [], "implement", "meets-bar"),
+     0, [], "implement", "all-approve"),
     ("approve with a major Issue is invalid", council(95, 95)[:2] + [review(95, "testing-risk", issues=[MAJOR])],
      0, [], "escalate", "invalid-reviews"),
     ("revise with only minor Issues is invalid",
@@ -85,8 +96,12 @@ CASES = [
      0, [], "implement", "meets-strict-bar"),
     ("strict flag, a risk score below 90", council(95, 95)[:2] + [review(95, "testing-risk", scores={"risk": 89})],
      0, ["infrastructure"], "escalate", "strict-risk-flags"),
-    ("strict flag, below the bar revises", council(85, 82, 80), 0, ["dependency"], "revise", "below-bar"),
-    ("strict flag, below the bar at the cap", council(85, 82, 80), 2, ["dependency"], "escalate", "revision-cap"),
+    ("strict flag, open Issues revise", council(85, 82, 80, verdicts=["revise"] * 3), 0, ["dependency"],
+     "revise", "open-issues"),
+    ("strict flag, open Issues at the cap escalate, no Closing Revise",
+     delta(85, 82, 80, verdicts=["revise"] * 3), 2, ["dependency"], "escalate", "revision-cap"),
+    ("strict flag, one revise vote at the cap escalates", delta(95, 95, 95, verdicts=["approve", "revise", "approve"]),
+     2, ["large-change"], "escalate", "revision-cap"),
     ("strict and escalate flags together", council(95, 95, 95), 0, ["dependency", "auth"], "escalate", "risk-flags"),
     ("breaking public contract escalates", council(95, 95, 95), 0, ["public-contract"], "escalate", "risk-flags"),
     ("review from another model than its seat",
@@ -118,10 +133,10 @@ CASES = [
     # Delta rounds (revision 1 and later): new Issues carry a scope; untouched ones never block
     ("delta: approve over a major untouched Issue implements",
      council(95, 95)[:2] + [review(95, "testing-risk", issues=[{**MAJOR, "scope": "untouched"}])],
-     1, [], "implement", "meets-bar"),
+     1, [], "implement", "all-approve"),
     ("delta: a major delta Issue still revises",
      council(95, 95)[:2] + [review(95, "testing-risk", "revise", issues=[{**MAJOR, "scope": "delta"}])],
-     1, [], "revise", "below-bar"),
+     1, [], "revise", "open-issues"),
     ("delta: revise over only untouched Issues is invalid",
      council(95, 95)[:2] + [review(95, "testing-risk", "revise", issues=[{**MAJOR, "scope": "untouched"}])],
      1, [], "escalate", "invalid-reviews"),
@@ -172,9 +187,34 @@ class GateRules(unittest.TestCase):
         record = gate.evaluate(council(95, 95, 95), 0, ["dependency"], POLICY, COUNCIL)
         self.assertEqual(record["risk_flag_tiers"], {"dependency": "strict"})
 
-    def test_policy_override_changes_threshold(self):
-        policy = gate.merge(POLICY, {"implement": {"min_average": 80, "min_lowest": 80, "max_spread": 20}})
-        self.assertEqual(gate.evaluate(council(85, 82, 80), 0, [], policy, COUNCIL)["decision"], "implement")
+    def test_policy_override_changes_the_weak_floor(self):
+        policy = gate.merge(POLICY, {"weak_below": 85})
+        record = gate.evaluate(council(85, 82, 90), 0, [], policy, COUNCIL)
+        self.assertEqual((record["decision"], record["rule"]), ("revise", "too-weak"))
+
+    def test_policy_override_changes_the_revision_cap(self):
+        policy = gate.merge(POLICY, {"max_revisions": 1})
+        record = gate.evaluate(delta(90, 90, 90, verdicts=["revise"] * 3), 1, [], policy, COUNCIL)
+        self.assertEqual(record["rule"], "closing-revise")
+
+    def test_retired_score_bar_is_rejected(self):
+        for retired in ({"implement": {"min_average": 80}}, {"escalate_below_average": 70}):
+            with self.subTest(retired), self.assertRaisesRegex(gate.PolicyError, "ADR 0019"):
+                gate.check_policy(gate.merge(POLICY, retired))
+
+    def test_only_a_closing_revise_is_marked_closing(self):
+        closing = gate.evaluate(delta(90, 90, 90, verdicts=["revise"] * 3), 2, [], POLICY, COUNCIL)
+        self.assertTrue(closing["closing"])
+        self.assertIn("no Blocker is open", closing["reasons"])
+        for revision, reviews in ((0, council(90, 90, 90, verdicts=["revise"] * 3)),
+                                  (1, delta(90, 90, 90, verdicts=["revise"] * 3))):
+            record = gate.evaluate(reviews, revision, [], POLICY, COUNCIL)
+            self.assertEqual((record["rule"], record["closing"]), ("open-issues", False))
+
+    def test_closing_revise_keeps_the_issues_for_the_planner(self):
+        reviews = delta(90, 90, 90, verdicts=["approve", "revise", "approve"])
+        record = gate.evaluate(reviews, 2, [], POLICY, COUNCIL)
+        self.assertEqual([i["reviewer"] for i in record["issues"]], ["architecture"])
 
     def test_record_lists_connection_model_and_distinct_models(self):
         record = gate.evaluate(council(95, 95, 95), 0, [], POLICY, COUNCIL)
@@ -204,6 +244,11 @@ class AcceptedFlags(unittest.TestCase):
         record = self.evaluate(reviews, ["auth"], ["auth"])
         self.assertEqual((record["decision"], record["rule"]), ("escalate", "risk-flags"))
         self.assertEqual(record["reasons"], ["Risk flag: data-migration"])
+
+    def test_an_accepted_flag_gets_no_closing_revise(self):
+        reviews = delta(95, 95, 95, verdicts=["approve", "revise", "approve"])
+        record = gate.evaluate(reviews, 2, ["auth"], POLICY, COUNCIL, accepted_flags=["auth"])
+        self.assertEqual((record["decision"], record["rule"]), ("escalate", "revision-cap"))
 
     def test_accepting_an_unknown_flag_keeps_it_escalating(self):
         record = self.evaluate(council(95, 95, 95), ["made-up"], ["made-up"])
@@ -238,11 +283,11 @@ class ModelFloor(unittest.TestCase):
 
     def test_one_model_on_every_lens_passes_by_default(self):
         self.assertEqual(POLICY["min_models"], 1)
-        self.assertEqual(self.decide(seats(self.OPUS, self.OPUS, self.OPUS)), ("implement", "meets-bar"))
+        self.assertEqual(self.decide(seats(self.OPUS, self.OPUS, self.OPUS)), ("implement", "all-approve"))
 
     def test_floor_counts_distinct_models(self):
         mixed = seats(self.OPUS, self.SONNET, self.OPUS)
-        self.assertEqual(self.decide(mixed, min_models=2), ("implement", "meets-bar"))
+        self.assertEqual(self.decide(mixed, min_models=2), ("implement", "all-approve"))
         self.assertEqual(self.decide(mixed, min_models=3), ("escalate", "too-few-models"))
 
     def test_one_model_through_two_connections_counts_once(self):
@@ -288,7 +333,7 @@ class Cli(unittest.TestCase):
         code, out, _ = self.run_gate("--revision", "0")
         self.assertEqual((code, out), (0, "implement"))
         record = json.loads((self.tmp / "decision.json").read_text(encoding="utf-8"))
-        self.assertEqual(record["rule"], "meets-bar")
+        self.assertEqual(record["rule"], "all-approve")
         self.assertIn("policy", record)
 
     def test_unreadable_review_escalates(self):
@@ -300,12 +345,20 @@ class Cli(unittest.TestCase):
     def test_policy_files_layer_in_order(self):
         self.write_reviews(council(85, 85, 85))
         loose = self.tmp / "loose.json"
-        loose.write_text(json.dumps({"implement": {"min_average": 80, "min_lowest": 80}}), encoding="utf-8")
+        loose.write_text(json.dumps({"weak_below": 80}), encoding="utf-8")
         strict = self.tmp / "strict.json"
-        strict.write_text(json.dumps({"implement": {"min_average": 99}}), encoding="utf-8")
+        strict.write_text(json.dumps({"weak_below": 90}), encoding="utf-8")
         self.assertEqual(self.run_gate("--revision", "0", "--policy", str(loose))[1], "implement")
         self.assertEqual(self.run_gate("--revision", "0", "--policy", str(loose), "--policy", str(strict))[1],
                          "revise")
+
+    def test_a_retired_policy_key_stops_the_run(self):
+        self.write_reviews(council(95, 95, 95))
+        old = self.tmp / "old.json"
+        old.write_text(json.dumps({"implement": {"min_average": 85}}), encoding="utf-8")
+        code, _, err = self.run_gate("--revision", "0", "--policy", str(old))
+        self.assertEqual(code, 2)
+        self.assertIn("ADR 0019", err)
 
     def test_model_floor_layers_without_reducing_reviews(self):
         opus, sonnet = ("claudeAgent", "claude-opus-5-5"), ("claudeAgent", "claude-sonnet-5-5")
