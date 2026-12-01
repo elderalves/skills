@@ -147,6 +147,9 @@ def parse_time(value):
 class Upstream:
     def __init__(self, entry, account=None, run=github_account.run):
         self.entry, self.run = entry, run
+        # gh reads (a GitHub tracker, or PRs linked from any tracker) use the run's account.
+        self.account = account or entry.get("github_account")
+        self.token = self.login = None
         tracker = entry.get("upstream") or {}
         self.type = tracker.get("type")
         # The owner's opt-in to filing; search only reads, so it runs without one.

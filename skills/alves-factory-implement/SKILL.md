@@ -13,7 +13,7 @@ Run one **implementation run**: from an approved Plan to a PR, promoted ready fo
 ## Arguments
 
 - A **Factory ticket** identifier (`ALV-12`) or an **upstream ref** (`PROJ-123`).
-- `--dry-run`: take `PLAN.md` and `ASSUMPTIONS.md` from the planning run's local work dir, implement and verify on the local branch, and stop there: no push, no PR, no Linear or Upstream writes. The record goes to `<work-dir>/implementation/record/` as numbered files.
+- `--dry-run`: take `PLAN.md` and `ASSUMPTIONS.md` from the planning run's local work dir (a planning dry run's `<work-dir>.dryrun/` when it exists), implement and verify on the local branch, and stop there: no push, no PR, no Linear or Upstream writes. The record goes to `<work-dir>/implementation/record/` as numbered files.
 - `--promote`: a **promotion** run instead, started when the owner moves the ticket from In Review to Team Review (see **Promotion**).
 
 ## Guardrails
@@ -42,7 +42,7 @@ Every format keeps `task <N>` in the header, since step 4 recognises finished ta
 
 1. **Resolve.** Read the Factory ticket with `linear.py get-work` (find it with `find-by-url <upstream-url> --work` when given an upstream ref) and take the upstream ref from its Upstream link per [linear-record.md](../alves-factory-run/references/linear-record.md); for a Discovered ticket (label `discovered`), also read `linear.py comments` and take the ref from the link the factory made, per linear-record.md (the latest `## Filed upstream` comment names it), never from a link the owner attached; a Native ticket (no Upstream link, in a Linear project a `linear-project:` entry matches) is its own upstream ref. Resolve the project with `python ../alves-factory-run/scripts/project.py --ref <upstream-ref> --linear-project <the Factory ticket's Linear project>` (a Native ticket: `--linear-project <its Linear project>` alone) per [config.md](../alves-factory-run/references/config.md#resolving-the-project); exit `2` stops the run Blocked with its message. The work dir is the planning run's `~/.alves-factory/runs/<upstream-ref>/`; this run writes under its `implementation/` subdirectory. Resolve the run's GitHub account per [config.md](../alves-factory-run/references/config.md#github-account); every network git and gh command below (fetch, push, `gh pr …`) runs with that account's `GH_TOKEN`.
 
-2. **Claim.** The ticket must be in **Plan Approved**: In Progress means another run owns it, anything else means no trigger; either way exit with no writes. Set **In Progress**.
+2. **Claim.** The ticket must be in **Plan Approved**: In Progress means another run owns it, anything else means no trigger; either way exit with no writes. A ticket labelled `gate:unreviewed` holds a Plan no Council round has reviewed, because its declared escalate-tier Risk flags sent it to the owner first: stop **Blocked** with a comment saying so, naming those flags and how to continue (add `accept:<flag>` for each and move the ticket to Ready, per [linear-record.md](../alves-factory-run/references/linear-record.md#comments)). Otherwise set **In Progress**.
 
 3. **Rebuild the Plan.** `linear.py get-doc --title Plan --out <work-dir>/PLAN.md`, and the same for `Assumptions`. Re-read the Upstream ticket into `ticket.md` per [trackers.md](../alves-factory-run/references/trackers.md). A Plan with no tasks (its blocked form) cannot be implemented: stop Blocked, asking the owner to answer its Blockers and move the ticket to Ready.
 

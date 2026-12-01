@@ -7,7 +7,7 @@ Every factory task starts its threads with the same name (`factory: sweep (RTP-)
 Only the skill that the scheduled prompt names renames the thread. The prompt says so in its "A Linear webhook / Jira automation / schedule started this run" line. So:
 
 - A run started by hand (`/alves-factory-run RTP-412` in the owner's own thread) leaves the title alone.
-- A skill that another skill invokes leaves it alone: the triage the sweep starts, and the plan and review stages of a planning run. The skill that invoked it owns the title.
+- A skill that another skill invokes leaves it alone: the triage the sweep starts, and the plan and review stages of a planning run. The skill that invoked it owns the title. A delegated stage's prompt says "This is a stage of a planning run" and "don't rename the thread"; any prompt without a webhook, automation or schedule "started this run" line is not a trigger, so leave the title alone.
 
 ## How
 

@@ -115,6 +115,25 @@ CASES = [
      0, [], "escalate", "invalid-reviews"),
     ("boolean score", council(95, 95)[:2] + [review(95, "testing-risk", scores={"risk": True})],
      0, [], "escalate", "invalid-reviews"),
+    # Delta rounds (revision 1 and later): new Issues carry a scope; untouched ones never block
+    ("delta: approve over a major untouched Issue implements",
+     council(95, 95)[:2] + [review(95, "testing-risk", issues=[{**MAJOR, "scope": "untouched"}])],
+     1, [], "implement", "meets-bar"),
+    ("delta: a major delta Issue still revises",
+     council(95, 95)[:2] + [review(95, "testing-risk", "revise", issues=[{**MAJOR, "scope": "delta"}])],
+     1, [], "revise", "below-bar"),
+    ("delta: revise over only untouched Issues is invalid",
+     council(95, 95)[:2] + [review(95, "testing-risk", "revise", issues=[{**MAJOR, "scope": "untouched"}])],
+     1, [], "escalate", "invalid-reviews"),
+    ("delta: an Issue without a scope is invalid",
+     council(95, 95)[:2] + [review(95, "testing-risk", "revise")],
+     1, [], "escalate", "invalid-reviews"),
+    ("delta: a Blocker still escalates",
+     council(95, 95)[:2] + [review(95, "testing-risk", "escalate")],
+     1, [], "escalate", "blockers"),
+    ("round 0: an untouched scope is invalid",
+     council(95, 95)[:2] + [review(95, "testing-risk", issues=[{**MAJOR, "minor": True, "scope": "untouched"}])],
+     0, [], "escalate", "invalid-reviews"),
 ]
 
 
@@ -163,6 +182,49 @@ class GateRules(unittest.TestCase):
                          ["claude-opus-5-5", "gpt-6-2-sol", "muse-spark-1-3-contributor"])
         self.assertEqual((record["reviews"][1]["provider_instance"], record["reviews"][1]["model"]),
                          ("claudeAgent", "claude-opus-5-5"))
+
+
+class AcceptedFlags(unittest.TestCase):
+    def evaluate(self, reviews, flags, accepted):
+        return gate.evaluate(reviews, 0, flags, POLICY, COUNCIL, accepted_flags=accepted)
+
+    def test_accepted_flag_is_judged_as_strict(self):
+        record = self.evaluate(council(95, 95, 95), ["auth"], ["auth"])
+        self.assertEqual((record["decision"], record["rule"]), ("implement", "meets-strict-bar"))
+        self.assertEqual(record["risk_flag_tiers"], {"auth": "strict"})
+        self.assertEqual(record["accepted_flags"], ["auth"])
+
+    def test_accepted_flag_still_needs_the_strict_risk_bar(self):
+        reviews = council(95, 95)[:2] + [review(95, "testing-risk", scores={"risk": 89})]
+        record = self.evaluate(reviews, ["auth"], ["auth"])
+        self.assertEqual(record["rule"], "strict-risk-flags")
+
+    def test_a_flag_nobody_accepted_still_escalates(self):
+        reviews = council(95, 95)[:2] + [review(95, "testing-risk", risk_flags=["data-migration"])]
+        record = self.evaluate(reviews, ["auth"], ["auth"])
+        self.assertEqual((record["decision"], record["rule"]), ("escalate", "risk-flags"))
+        self.assertEqual(record["reasons"], ["Risk flag: data-migration"])
+
+    def test_accepting_an_unknown_flag_keeps_it_escalating(self):
+        record = self.evaluate(council(95, 95, 95), ["made-up"], ["made-up"])
+        self.assertEqual(record["rule"], "risk-flags")
+
+
+class Declared(unittest.TestCase):
+    def run_declared(self, *args):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = gate.main(["--declared", *args])
+        return code, json.loads(out.getvalue())
+
+    def test_reports_declared_flags_by_effective_tier(self):
+        code, tiers = self.run_declared("--risk-flag", "auth", "--risk-flag", "dependency",
+                                        "--risk-flag", "data-migration", "--accept-flag", "data-migration")
+        self.assertEqual(code, 0)
+        self.assertEqual(tiers, {"escalate": ["auth"], "strict": ["dependency", "data-migration"]})
+
+    def test_no_flags_is_empty(self):
+        self.assertEqual(self.run_declared(), (0, {"escalate": [], "strict": []}))
 
 
 class ModelFloor(unittest.TestCase):
@@ -283,6 +345,26 @@ class Cli(unittest.TestCase):
         code, out, _ = self.run_gate("--check")
         self.assertEqual(code, 1)
         self.assertIn("revise needs", out)
+
+    def test_check_mode_applies_delta_rules_with_revision(self):
+        self.write_reviews(council(95, 95)[:2] + [review(95, "testing-risk", "revise")])
+        self.assertEqual(self.run_gate("--check")[:2], (0, "ok"))
+        code, out, _ = self.run_gate("--check", "--revision", "1")
+        self.assertEqual(code, 1)
+        self.assertIn("scope", out)
+
+    def test_record_marks_delta_rounds(self):
+        self.write_reviews(council(95, 95, 95))
+        self.run_gate("--revision", "1")
+        record = json.loads((self.tmp / "decision.json").read_text(encoding="utf-8"))
+        self.assertTrue(record["delta_round"])
+
+    def test_accept_flag_reaches_the_record(self):
+        self.write_reviews(council(95, 95, 95))
+        code, out, _ = self.run_gate("--revision", "0", "--risk-flag", "auth", "--accept-flag", "auth")
+        self.assertEqual((code, out), (0, "implement"))
+        record = json.loads((self.tmp / "decision.json").read_text(encoding="utf-8"))
+        self.assertEqual(record["accepted_flags"], ["auth"])
 
     def test_decision_mode_requires_revision_and_council(self):
         self.write_reviews(council(95, 95, 95))
