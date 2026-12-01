@@ -1,6 +1,6 @@
 # Factory Plan format
 
-A factory Plan is a `writing-plans` plan with factory frontmatter, a factory header, three extra sections, an Evidence block when the change is visual, and a revision log. Where this file and `writing-plans` disagree, this file wins.
+A factory Plan is a `writing-plans` plan with factory frontmatter, a factory header, four extra sections, an Evidence block when the change is visual, and a revision log. Where this file and `writing-plans` disagree, this file wins.
 
 ## Overrides to `writing-plans`
 
@@ -87,7 +87,8 @@ In this order: the `writing-plans` header, **Global Constraints** and **Review F
    - **Setup**: what to do before the shot, in prose (focus a button, submit the form), or `—`.
    - **New**: `yes` when the page does not exist at `base_commit`, so it has no before.
 7. **Out of scope**: work a reader might expect that this Plan deliberately leaves out, each with a reason.
-8. **Revision log**: absent at revision 0; each Revise appends one line per Issue: `r<N> · <criterion> · fixed|rebutted · <reason>`.
+8. **Known pre-existing**: behaviour the base commit already has, which this Plan neither causes nor makes worse (a race, an edge case, a missing guard near the change), one line each: what it is, where (`file:line` at `base_commit`), and why the Plan doesn't make it worse. They are for the owner to file separately, never tasks. Write "None found." when there are none.
+9. **Revision log**: absent at revision 0; each Revise appends one line per Issue: `r<N> · <criterion> · fixed|declined · <reason>`. A `declined` line names its ground (`pre-existing`, `beyond the ticket` or `not a defect`) and cites the evidence (a `file:line`, a ticket quote or a Plan section), because the next round's seat judges the decline from that line alone.
 
 ## Blocked form
 

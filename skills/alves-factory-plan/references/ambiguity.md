@@ -19,6 +19,7 @@ How much work the ticket asks for is a question like any other, and the same cla
 - **Leaving out optional work** the ticket does not require (wiring a new module into the app, a follow-up refactor) is a **reversible decision**: list it under **Out of scope** with the reason, and in `ASSUMPTIONS.md`.
 - **Adding work** the ticket does not ask for is invented scope: leave it out, or justify it with ticket text or the parent ticket's stated decisions.
 - **A Blocker** is a product choice the ticket cannot be called done without, never a question of how much to build.
+- **Known pre-existing behaviour** (something the base commit already does, such as a race or an unguarded edge case, which the change neither causes nor makes worse) is not this ticket's work, even when the ticket's wording could be stretched to cover it. It is neither a task nor a Blocker: list it under the Plan's **Known pre-existing**. It becomes work only when the change makes it worse or the ticket explicitly asks for it.
 - **The parent ticket** is context only: it explains why the work exists and which decisions to respect, and its scope is not this ticket's scope.
 
 ## Examples

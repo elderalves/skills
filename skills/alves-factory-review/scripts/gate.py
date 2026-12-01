@@ -83,19 +83,19 @@ def check_policy(policy):
         raise PolicyError("policy.weights must be a non-empty object")
     if any(not is_number(w) or w < 0 for w in weights.values()) or sum(weights.values()) <= 0:
         raise PolicyError("policy.weights must be non-negative numbers with a positive sum")
-    implement = policy.get("implement", {})
+    retired = [k for k in ("implement", "escalate_below_average") if k in policy]
+    if retired:
+        raise PolicyError(f"policy.{retired[0]} was retired: the gate decides on votes, not scores "
+                          "(ADR 0019); a seat below policy.weak_below marks the Plan too weak")
+    if "min_providers" in policy:
+        raise PolicyError("policy.min_providers was replaced by min_models (distinct models, default 1)")
     numbers = [
         policy.get("min_reviews"),
         policy.get("min_models"),
-        policy.get("escalate_below_average"),
+        policy.get("weak_below"),
         policy.get("max_revisions"),
-        implement.get("min_average"),
-        implement.get("min_lowest"),
-        implement.get("max_spread"),
     ]
     strict = policy.get("strict", {})
-    if "min_providers" in policy:
-        raise PolicyError("policy.min_providers was replaced by min_models (distinct models, default 1)")
     if any(not is_number(n) for n in numbers + [strict.get("min_risk_score")]):
         raise PolicyError("policy is missing a numeric threshold")
     flags = policy.get("risk_flags", {})
@@ -282,6 +282,7 @@ def evaluate(reviews, revision, plan_risk_flags, policy, council, load_problems=
             "risk_flags": risk_flags,
             "risk_flag_tiers": tiers,
             "accepted_flags": sorted(accepted_flags),
+            "closing": False,
             "unknown_risk_flags": unknown_flags,
         }
 
@@ -301,15 +302,24 @@ def evaluate(reviews, revision, plan_risk_flags, policy, council, load_problems=
         return decide("escalate", "blockers", [f"{len(blockers)} Blocker(s) need the owner"])
     if escalating:
         return decide("escalate", "risk-flags", [f"Risk flag: {f}" for f in escalating])
-    # Rule 2: a strong, consistent, unanimous round; with strict-tier flags, every risk score
-    # must also reach the strict bar, and a round that misses only that goes to the owner,
-    # since every reviewer already approved and a revision has nothing to fix.
-    bar = policy["implement"]
-    if (average >= bar["min_average"] and lowest >= bar["min_lowest"]
-            and spread <= bar["max_spread"] and all(s["verdict"] == "approve" for s in summaries)):
-        reasons = [f"Plan score {average}, lowest {lowest}, spread {spread}, all approve"]
+    # Rule 2: a seat scoring below weak_below marks the Plan too weak to close at the cap:
+    # it revises while revisions remain, and goes to the owner at the cap.
+    weak = [f"{s['reviewer']} scored {s['score']}, below {policy['weak_below']}"
+            for s in summaries if s["score"] < policy["weak_below"]]
+    at_cap = revision >= policy["max_revisions"]
+    if weak:
+        if at_cap:
+            return decide("escalate", "too-weak-at-cap",
+                          weak + [f"Revision {revision} reached the cap of {policy['max_revisions']}"])
+        return decide("revise", "too-weak", weak)
+
+    # Rule 3: every seat approves, so no Blocker and no non-minor Issue is open. Scores don't
+    # gate, except that with strict-tier flags every risk score must reach the strict bar; a
+    # round that misses only that goes to the owner, since a revision has nothing to fix.
+    if all(s["verdict"] == "approve" for s in summaries):
+        reasons = [f"All {len(summaries)} seats approve (Plan score {average})"]
         if not strict:
-            return decide("implement", "meets-bar", reasons)
+            return decide("implement", "all-approve", reasons)
         floor = policy["strict"]["min_risk_score"]
         low = [f"{r.get('reviewer', '?')} scored risk {r['scores']['risk']}, strict bar is {floor}"
                for r in reviews if r["scores"]["risk"] < floor]
@@ -319,18 +329,18 @@ def evaluate(reviews, revision, plan_risk_flags, policy, council, load_problems=
         return decide("implement", "meets-strict-bar",
                       reasons + [f"Strict Risk flag: {f}, every risk score at least {floor}" for f in strict])
 
-    # Rule 3: too weak to revise, or out of revisions.
-    if average < policy["escalate_below_average"]:
-        return decide("escalate", "score-too-low",
-                      [f"Plan score {average} is below {policy['escalate_below_average']}"])
-    if revision >= policy["max_revisions"]:
-        return decide("escalate", "revision-cap",
-                      [f"Revision {revision} reached the cap of {policy['max_revisions']}"])
-
-    # Rule 4: close enough to fix.
-    reasons = [f"Plan score {average}, lowest {lowest}, spread {spread}"]
-    reasons += [f"{s['reviewer']} voted {s['verdict']}" for s in summaries if s["verdict"] != "approve"]
-    return decide("revise", "below-bar", reasons)
+    # Rule 4: open Issues. Below the cap the planner revises. At the cap a strict Plan goes to
+    # the owner; any other Plan gets a Closing Revise and then goes to Implement, no round.
+    votes = [f"{s['reviewer']} voted {s['verdict']}" for s in summaries if s["verdict"] != "approve"]
+    if at_cap:
+        cap = f"Revision {revision} reached the cap of {policy['max_revisions']}"
+        if strict:
+            return decide("escalate", "revision-cap",
+                          [cap] + [f"Strict Risk flag: {f}" for f in strict] + votes)
+        record = decide("revise", "closing-revise", [cap, "no Blocker is open"] + votes)
+        record["closing"] = True
+        return record
+    return decide("revise", "open-issues", votes)
 
 
 def main(argv=None):

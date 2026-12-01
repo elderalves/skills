@@ -35,3 +35,5 @@ The Plan names what could go wrong and how to undo it, declares every Risk flag 
 Anchor each score to a band and write one to three sentences of evidence for it in `rationale`. A score below 85 needs at least one major Issue or a Blocker under that criterion.
 
 **Verdict from scores.** Vote `approve` when every criterion scores 85 or more and every Issue is minor; `revise` when any criterion is below 85 or any Issue is major; `escalate` when you raised a Blocker. Leave the weighted total to the gate.
+
+**What the gate does with them.** The gate decides on votes: the Plan is implemented when every seat approves ([ADR 0019](../../../docs/factory/adr/0019-the-gate-decides-on-votes-not-scores.md)). The weighted Plan score is a trend on the record, with two exceptions. A seat whose weighted score falls below the policy's `weak_below` (75) marks the Plan too weak. With a strict-tier Risk flag, every `risk` score must also reach the strict bar.

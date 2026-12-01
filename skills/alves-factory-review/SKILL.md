@@ -4,7 +4,7 @@ description: Stage of alves-factory-run. Run one Council round on a factory Plan
 argument-hint: <work-dir> --revision <N> [--repo <path>] [--council <file>] [--accept-flag <id> ...] [--policy <file> ...]
 ---
 
-Run one **Council round** on the Plan in a factory work dir and return its **Gate decision**: `implement`, `revise` or `escalate`. Reviewers judge; `scripts/gate.py` decides. Terms follow the factory glossary (`~/.agents/docs/factory/GLOSSARY.md`).
+Run one **Council round** on the Plan in a factory work dir and return its **Gate decision**: `implement`, `revise` or `escalate`. A `revise` at the revision cap with no Blocker open is a **Closing Revise** (`"closing": true`, rule `closing-revise`): the caller fixes or declines the open Issues and implements with no further round. Reviewers judge; `scripts/gate.py` decides, on votes rather than scores ([ADR 0019](../../docs/factory/adr/0019-the-gate-decides-on-votes-not-scores.md)). Terms follow the factory glossary (`~/.agents/docs/factory/GLOSSARY.md`).
 
 ## Inputs
 
@@ -27,7 +27,7 @@ The Plan's declared Risk flags are the `risk_flags` list in `PLAN.md`'s YAML fro
 
 **Audit boundary.** Before claiming, posting, changing state, filing upstream or promoting, read a supplied Factory ticket with `python ~/.agents/skills/alves-factory-run/scripts/linear.py get-work <ticket>`. An Audit ticket is not implementation work: stop with no writes and direct its requested review to `ux-validation`. This check also applies to direct invocation and owner promotion.
 
-1. **Prepare the round.** Confirm `ticket.md` and `PLAN.md` exist in `<work-dir>`; if either is missing, stop and report `blocked` with the missing path. Create `<work-dir>/round-<N>/reviews/` and copy `PLAN.md` to `round-<N>/PLAN.md`, the revision this round reviews. When `N > 0`, the previous round's `round-<N-1>/decision.json` holds the Issues the Plan was revised against: write `diff -u round-<N-1>/PLAN.md PLAN.md > round-<N>/plan.diff` (an empty diff means the Revise only rebutted).
+1. **Prepare the round.** Confirm `ticket.md` and `PLAN.md` exist in `<work-dir>`; if either is missing, stop and report `blocked` with the missing path. Create `<work-dir>/round-<N>/reviews/` and copy `PLAN.md` to `round-<N>/PLAN.md`, the revision this round reviews. When `N > 0`, the previous round's `round-<N-1>/decision.json` holds the Issues the Plan was revised against: write `diff -u round-<N-1>/PLAN.md PLAN.md > round-<N>/plan.diff` (an empty diff means the Revise only declined Issues).
 
 2. **Seat the Council.** Read `--council` or the bundled default. Each lens's **seat** is its `target`: a T3 connection (`providerInstanceId`), an exact `model` and optional `options`. The lens mandates are:
 
@@ -55,4 +55,4 @@ The Plan's declared Risk flags are the `risk_flags` list in `PLAN.md`'s YAML fro
 
 6. **Summarise the round** with `python <skill-dir>/scripts/summary.py <work-dir>/round-<N> [--failed <lens>=<reason> ...]`, one `--failed` per reviewer that step 4 left without a file. It writes `round-<N>/summary.md` for the owner from `decision.json` alone: the score table, the Plan score, the Gate decision with its rule and reasons, the Risk flags, every Blocker as a question, every Issue grouped by criterion (major before minor), and the failed reviewers. Don't read the reviews or write the summary by hand: the round's numbers and Issues are already in `decision.json`.
 
-**Done when** `round-<N>/decision.json` and `round-<N>/summary.md` exist (or the round stopped as `blocked`), and you have returned to the caller a final line of JSON: `{"decision": ..., "rule": ..., "decision_path": ..., "summary_path": ...}`, with `"decision": "blocked"` and an `"error"` when the round stopped.
+**Done when** `round-<N>/decision.json` and `round-<N>/summary.md` exist (or the round stopped as `blocked`), and you have returned to the caller a final line of JSON: `{"decision": ..., "rule": ..., "closing": ..., "decision_path": ..., "summary_path": ...}`, with `closing` copied from `decision.json`, with `"decision": "blocked"` and an `"error"` when the round stopped.

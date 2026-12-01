@@ -118,7 +118,10 @@ def evaluate(pr_ready, decision, verification, checks, plan_risk_flags=(), diff_
     if pr_ready != "auto":
         reasons.append("this project opens every PR as a draft (pr_ready: draft)")
 
-    if decision.get("decision") != "implement":
+    if decision.get("closing"):
+        reasons.append("the Plan went to implementation through a Closing Revise, so no Council seat "
+                       "confirmed its last revision")
+    elif decision.get("decision") != "implement":
         reasons.append(f"the Council did not approve the Plan on its own (Gate decision: "
                        f"{decision.get('decision', 'missing')}); the owner approved it")
 

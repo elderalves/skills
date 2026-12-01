@@ -73,8 +73,12 @@ One reviewer's evaluation of one revision of a Plan, scoring each rubric criteri
 _Avoid_: council review, vote
 
 **Delta round**:
-A Council round after a Revise, in which every seat checks only the previous round's Issues and the parts of the Plan the Revise changed. A new Issue in text the Revise left untouched can't stop the Plan.
+A Council round after a Revise, in which every seat checks only the previous round's Issues, the planner's Declines and the parts of the Plan the Revise changed. A new Issue in text the Revise left untouched can't stop the Plan.
 _Avoid_: re-review, follow-up round
+
+**Closing Revise**:
+The Revise a run makes when the revision cap is reached with no Blocker open: it fixes or declines every open Issue, and the Plan goes to Implement with no further Council round.
+_Avoid_: final round, last pass
 
 **Planner seat**:
 The T3 connection and exact model configured to write a project's Plans (the plan seat) or to revise them (the revise seat).
@@ -93,7 +97,7 @@ The minimum number of distinct models a Council round must include (`min_models`
 _Avoid_: provider diversity, single-provider policy
 
 **Plan score**:
-The weighted rubric result computed from a round's Plan reviews. It measures how well grounded and complete a Plan is, not the probability that it succeeds.
+The weighted rubric result computed from a round's Plan reviews. It measures how well grounded and complete a Plan is, not the probability that it succeeds. It is a trend on the record; only a Plan with strict-tier flags must reach a score bar, and a seat scoring below 75 marks a Plan too weak to close at the cap.
 _Avoid_: confidence, confidence score
 
 **Blocker**:
@@ -101,8 +105,12 @@ A material product or business question in a Plan that only the factory's owner 
 _Avoid_: open question, unknown
 
 **Issue**:
-A defect in a Plan that the planner can fix without the owner's input.
+A defect in a Plan that the planner can fix without the owner's input. The planner may instead decline it with evidence (Known pre-existing behaviour, work beyond the ticket, or not a defect); a Decline stands unless the seat re-raises the Issue in the next round.
 _Avoid_: finding, comment, nit
+
+**Known pre-existing**:
+Behaviour the base commit already has, which a Plan neither causes nor makes worse. It is listed in the Plan for the owner to file separately, and is never an Issue or a Blocker for that Plan.
+_Avoid_: existing bug, legacy issue, out of scope (alone)
 
 **Risk flag**:
 A declared property of a Plan, such as a data migration or an auth change, that raises the bar the Plan must clear. An **escalate** flag sends the Plan to the owner before any code; a **strict** flag lets it pass on its own only when every reviewer approves and every risk score reaches the strict bar.
@@ -113,11 +121,11 @@ An escalate-tier Risk flag that the owner has accepted for one Factory ticket. F
 _Avoid_: override, waiver
 
 **Gate decision**:
-The outcome of a Council round under the factory's policy: Implement, Revise or Escalate.
+The outcome of a Council round under the factory's policy: Implement, Revise or Escalate. It turns on the seats' votes, which follow from their Blockers and non-minor Issues, not on the Plan score.
 _Avoid_: verdict, approval, routing
 
 **Escalation**:
-A Gate decision that hands a Plan to the owner, with its Blockers, to answer on the Factory ticket.
+A Gate decision that hands a Plan to the owner, with its Blockers, to answer on the Factory ticket. Only Blockers, escalate-tier Risk flags, a strict Plan that misses its bar, or a Plan too weak to close become an Escalation; an Issue never becomes an owner question.
 _Avoid_: human review, handoff
 
 ## Implementation
