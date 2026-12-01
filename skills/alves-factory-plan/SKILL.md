@@ -31,7 +31,7 @@ For a work dir with `ux-source.json` declaring `required: true` (or a ticket wit
 
 3. **Choose the approach.** When the change has more than one reasonable shape (a new module or an extension, a migration strategy, where a boundary goes), sketch two or three approaches against the repo's patterns and pick the simplest that meets the requirements. Record the alternatives and why they lost. A change with one obvious shape skips the comparison and says so.
 
-4. **Write the Plan.** Invoke the `writing-plans` skill and follow its method (File Structure, Task Right-Sizing, Step Granularity, Task Structure, What a Step Contains, Self-Review) with the overrides in [references/plan-format.md](references/plan-format.md): the factory frontmatter and header, the extra sections, the save path `<work-dir>/PLAN.md`, and no Execution Handoff.
+4. **Write the Plan.** Invoke the `writing-plans` skill and follow its method (File Structure, Task Right-Sizing, Step Granularity, Task Structure, What a Step Contains, Self-Review) with the overrides in [references/plan-format.md](references/plan-format.md): tasks as contracts rather than code, the factory frontmatter and header, the extra sections, the save path `<work-dir>/PLAN.md`, and no Execution Handoff.
 
 5. **Declare Risk flags.** Check the finished Plan against each flag in the policy (`../alves-factory-review/assets/default-policy.json`, overridden by `~/.alves-factory/policy.json` when present) and list every flag the work carries in the frontmatter's `risk_flags`. Each flag's `description` there defines it. Count the distinct files in all tasks' **Files** blocks for `large-change`. Declare a flag whenever the work has the property, even when you believe the change is safe: the policy's tier for that flag decides what it costs.
 
@@ -39,6 +39,8 @@ For a work dir with `ux-source.json` declaring `required: true` (or a ticket wit
    - every requirement and acceptance criterion in `ticket.md` maps to a task in **Requirements**;
    - every entry in `ASSUMPTIONS.md` is reversible, and either leaves what the user experiences unchanged or follows a style guide or pattern the product already has;
    - every path, signature and command in the Plan is one you verified in step 1.
+   - the Plan specifies contracts, with exact code only where its text is the requirement, and is under about 30 KB (`wc -c PLAN.md`); per [plan-format.md](references/plan-format.md#overrides-to-writing-plans);
+   - no task fights [what the implementer does](references/plan-format.md#what-the-implementer-does).
 
    Fix what fails inline.
 

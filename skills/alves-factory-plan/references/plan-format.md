@@ -11,6 +11,22 @@ A factory Plan is a `writing-plans` plan with factory frontmatter, a factory hea
 - **Skip "Announce at start"** and the **Context** line about `superpowers:using-git-worktrees`: the factory chooses the checkout.
 - **Tests that pin before a change.** For a deletion, a move or a characterization task, the first test step may be a guard test that passes on the current code and must still pass after the change (state "Expected: PASS before and after"); "run it to see it fail" applies to tests of new behaviour.
 - **Review Focus** lists the five input classes or failure modes most likely to hurt a user, each pinned by a test in the task that owns the code; it is the reviewers' checklist, so keep every line even once its test exists.
+- **Contracts, not code** ([ADR 0017](../../../docs/factory/adr/0017-plans-specify-contracts-not-code.md)). This replaces `writing-plans`' **No Placeholders** list and its "repeat the code" rule. A task specifies:
+  - the files it creates or changes, with the signatures and types it adds or changes;
+  - each test by its name, with the behaviour it pins written as the assertions in prose ("returns `null` for an empty list", "retries 3 times, then throws `ExportError`");
+  - the commands that verify it, with the expected result.
+
+  Write exact code only where its exact text is the requirement: a regex, a migration, configuration, a public type's shape, user-facing copy, or a snippet whose shape a sentence would lose. "Follow the pattern of Task N" and "like `src/x.ts:40`" are fine, since tasks run in order and cited code exists. Still forbidden: TBD and TODO, "add appropriate error handling", "handle edge cases", or a test step with no named test and behaviour.
+- **Size.** Aim for a Plan under about 30 KB. A Plan over that has usually spelled out code: cut it back to contracts before you finish.
+
+## What the implementer does
+
+`alves-factory-implement` executes the Plan unattended. Write tasks that fit how it works, or the Council will rightly flag them:
+
+- It makes **one commit per task** in the repo's commit format, with `task <N>` in the header; it recognises finished tasks by that text, so never prescribe a commit subject without it.
+- A task's commit holds only that task's **Files** block plus the tests it adds.
+- No task opens a PR, pushes, waits for CI, or checks for a clean tree before its own commit: the run verifies the whole branch, opens the PR and runs CI after every task is done. Put a PR or CI expectation in **Requirements** or **Evidence**, not in a task step.
+- It runs the repo's full checks once at the end. A task's own verification is the targeted test command.
 
 ## Frontmatter and header
 
