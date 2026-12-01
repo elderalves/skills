@@ -46,7 +46,7 @@ For a work dir with `ux-source.json` declaring `required: true` (or a ticket wit
 
 ## Revise
 
-1. Read `PLAN.md`, `ASSUMPTIONS.md`, `ticket.md` and the Issues in `<decision.json>`.
+1. Read `PLAN.md`, `ASSUMPTIONS.md`, `ticket.md` and the Issues in `<decision.json>`. In the repo, read only what an Issue cites or what a fix touches; a Revise does not repeat Discover.
 2. For each Issue, either fix the Plan or rebut the Issue with evidence (a file, line or ticket quote showing the Plan was right). Address only the Issues: an Issue that asks for work beyond the Upstream ticket is rebutted as out of scope, and nothing else in the Plan changes without an Issue behind it.
 3. When fixing an Issue surfaces a material decision, record it as a Blocker and switch to the blocked form, keeping the existing tasks.
 4. Re-run steps 5 and 6 of planning, increment `revision` in the frontmatter, and append a **Revision log** entry: one line per Issue, `fixed` or `rebutted`, with the reason.

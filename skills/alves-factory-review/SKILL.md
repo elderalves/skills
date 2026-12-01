@@ -52,11 +52,6 @@ The Plan's declared Risk flags are the `risk_flags` list in `PLAN.md`'s YAML fro
 
    Pass one `--risk-flag` per entry in `PLAN.md`'s `risk_flags`. Resolve `<skill-dir>` to this skill's directory; use `python3` where `python` is not Python 3. The gate writes `round-<N>/decision.json` and prints the decision. Exit code `2` means the policy or arguments are unusable: stop and report `blocked` with the gate's error.
 
-6. **Summarise the round** in `round-<N>/summary.md`, written for the owner:
-   - a score table: one row per reviewer (lens, model and connection, weighted score, verdict), then the Plan score, lowest score and spread from `decision.json`;
-   - the Gate decision and the rule that fired, with its reasons;
-   - every Blocker as a question the owner can answer, with its evidence;
-   - every Issue, grouped by criterion, with the suggested fix, major Issues before minor ones;
-   - failed reviewers from step 4.
+6. **Summarise the round** with `python <skill-dir>/scripts/summary.py <work-dir>/round-<N> [--failed <lens>=<reason> ...]`, one `--failed` per reviewer that step 4 left without a file. It writes `round-<N>/summary.md` for the owner from `decision.json` alone: the score table, the Plan score, the Gate decision with its rule and reasons, the Risk flags, every Blocker as a question, every Issue grouped by criterion (major before minor), and the failed reviewers. Don't read the reviews or write the summary by hand: the round's numbers and Issues are already in `decision.json`.
 
 **Done when** `round-<N>/decision.json` and `round-<N>/summary.md` exist (or the round stopped as `blocked`), and you have returned to the caller a final line of JSON: `{"decision": ..., "rule": ..., "decision_path": ..., "summary_path": ...}`, with `"decision": "blocked"` and an `"error"` when the round stopped.

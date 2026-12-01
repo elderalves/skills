@@ -84,7 +84,7 @@ class Resolve(unittest.TestCase):
             ({"projects": {}}, "projects"),
             ({"council": None}, "council"),
             ({"council": {"testing": seat("opencode", "model")}}, "unknown lenses"),
-            ({"council": {"testing-risk": {}}}, "exactly a target"),
+            ({"council": {"testing-risk": {}}}, "needs a target"),
             ({"council": {"testing-risk": {"provider": "anthropic", **seat("claudeAgent", "m")}}},
              "provider was removed"),
             ({"council": {"testing-risk": {"target": {"model": "m"}}}}, "providerInstanceId"),
@@ -207,7 +207,105 @@ class BillingWarnings(unittest.TestCase):
         self.assertEqual(warnings, [])
 
 
+class DeltaOptions(unittest.TestCase):
+    def test_seat_may_carry_delta_options(self):
+        architecture = {**seat(*OPUS, effort="high"), "delta_options": {"effort": "low"}}
+        result = council.resolve(config(council={"architecture": architecture}), "PCS-")
+        self.assertEqual(result["architecture"], architecture)
+
+    def test_delta_options_are_validated_like_options(self):
+        bad = {**seat(*OPUS), "delta_options": {"effort": 3}}
+        with self.assertRaisesRegex(council.ConfigError, r"architecture\.delta_options"):
+            council.resolve(config(council={"architecture": bad}), "PCS-")
+
+    def test_other_seat_fields_are_still_rejected(self):
+        bad = {**seat(*OPUS), "extra": True}
+        with self.assertRaisesRegex(council.ConfigError, "a target and optional delta_options"):
+            council.resolve(config(council={"architecture": bad}), "PCS-")
+
+
+def planner(plan=None, revise=None):
+    roles = {}
+    if plan:
+        roles["plan"] = seat(*plan)
+    if revise:
+        roles["revise"] = seat(*revise)
+    return roles
+
+
+class Planner(unittest.TestCase):
+    def test_default_plans_on_opus_and_revises_on_sonnet(self):
+        self.assertEqual(council.resolve_planner(config(), "PCS-"), {
+            "plan": seat("claudeAgent", "claude-opus-5-5", effort="high"),
+            "revise": seat("claudeAgent", "claude-sonnet-5-5", effort="high"),
+        })
+
+    def test_layers_replace_whole_roles(self):
+        codex = ("codex", "gpt-6.2-sol")
+        settings = config(planner=planner(revise=SONNET))
+        settings["projects"][0]["planner"] = planner(plan=codex)
+        result = council.resolve_planner(settings, "PCS-")
+        self.assertEqual(result["plan"], seat(*codex))
+        self.assertEqual(result["revise"], seat(*SONNET))
+        self.assertEqual(council.resolve_planner(settings, "SIDE-")["plan"],
+                         seat("claudeAgent", "claude-opus-5-5", effort="high"))
+
+    def test_named_planner_is_shared_and_told_apart_by_linear_project(self):
+        fast = planner(plan=SONNET, revise=SONNET)
+        settings = {"planners": {"fast": fast},
+                    "projects": [{"match": "RTP-", "linear_project": "Empower Widgets"},
+                                 {"match": "RTP-", "linear_project": "Explore Frontend", "planner": "fast"}]}
+        self.assertEqual(council.resolve_planner(settings, "RTP-", "Explore Frontend"), fast)
+        self.assertEqual(council.resolve_planner(settings, "RTP-", "Empower Widgets")["plan"],
+                         seat("claudeAgent", "claude-opus-5-5", effort="high"))
+
+    def test_bad_planner_config_is_an_error(self):
+        cases = [
+            ({"planner": {"review": seat(*OPUS)}}, "unknown roles"),
+            ({"planner": {"plan": seat("claudeAgent", "")}}, r"planner\.plan\.target\.model"),
+            ({"planner": {"plan": {**seat(*OPUS), "delta_options": {}}}}, "exactly a target"),
+        ]
+        for fields, message in cases:
+            with (
+                self.subTest(fields=fields),
+                self.assertRaisesRegex(council.ConfigError, message),
+            ):
+                council.resolve_planner(config(**fields), "PCS-")
+
+    def test_unknown_named_planner_is_an_error(self):
+        settings = config(planners={"fast": planner(plan=SONNET)})
+        settings["projects"][0]["planner"] = "fsat"
+        with self.assertRaisesRegex(council.ConfigError, r"'fsat'.*\['fast'\]"):
+            council.resolve_planner(settings, "PCS-")
+
+    def test_credit_billed_planner_is_warned(self):
+        warnings = []
+        council.resolve_planner(config(planner={"plan": seat("opencode", "opencode/x")}), "PCS-",
+                                warnings=warnings)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("planner.plan uses opencode/x", warnings[0])
+
+
 class Cli(unittest.TestCase):
+    def test_cli_writes_planner_snapshot(self):
+        with tempfile.TemporaryDirectory() as work:
+            planner_out = Path(work) / "planner.json"
+            code, output, stdout, _ = self.run_cli(work, config(), "--planner-out", str(planner_out))
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(stdout), json.loads(output.read_text(encoding="utf-8")))
+            self.assertEqual(json.loads(planner_out.read_text(encoding="utf-8"))["revise"],
+                             seat("claudeAgent", "claude-sonnet-5-5", effort="high"))
+
+    def test_cli_bad_planner_writes_neither_file(self):
+        with tempfile.TemporaryDirectory() as work:
+            planner_out = Path(work) / "planner.json"
+            code, output, _, stderr = self.run_cli(
+                work, config(planner={"plan": seat("claudeAgent", "")}), "--planner-out", str(planner_out))
+            self.assertEqual(code, 2)
+            self.assertIn("planner.plan", stderr)
+            self.assertFalse(output.exists())
+            self.assertFalse(planner_out.exists())
+
     def run_cli(self, work, settings, *extra):
         path = Path(work) / "projects.json"
         if settings is not None:

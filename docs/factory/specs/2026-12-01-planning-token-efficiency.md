@@ -88,14 +88,26 @@ ADR 0006 still holds: everything reused comes from Linear, never from a work dir
 
 ## Slim harness (Q7)
 
-Factory threads (plan, review seats on Claude) start without the MCP servers and general skills they don't use: Atlassian, Figma, Notion, Datadog, AWS, Meetings, the claude.ai connectors and the general skills listing. That's about 40k tokens per Claude thread.
+Factory threads (plan, review seats on Claude) would start without the MCP servers and general skills they don't use.
 
-**Mechanism: still to be confirmed, and it's the first task.**
+**Measured on 2026-12-01, and deferred.** I measured `claude -p` with Claude Code 2.1.332 on Sonnet 5.5. Each figure is the cache write plus cache read of the first turn:
 
-1. Measure a factory thread's starting context.
-2. Find how T3 or Claude Code can start a scheduled task's thread, and a `delegate_task` child, with a restricted MCP and skills set: a per-project Claude settings profile, `--strict-mcp-config`, or an environment variable that turns off claude.ai connectors.
+| Session | Starting context |
+|---|---|
+| Default | 58.1k |
+| `--strict-mcp-config` | 43.2k |
+| `ENABLE_CLAUDEAI_MCP_SERVERS=false` | 43.4k |
+| `--strict-mcp-config --disable-slash-commands` | 42.0k |
 
-Client repos can't carry the setting, because the factory works in repos it doesn't own. If no mechanism exists, record that and drop this part.
+So the claude.ai connectors cost about 15k per Claude thread and the skills listing about 1k. The other ~42k is the harness's own system prompt and tool schemas, which no setting removes. The estimate of 40k was wrong.
+
+There is no per-thread switch:
+
+- T3 starts every Claude thread itself, so the factory can't pass CLI flags.
+- Client repos can't carry settings, because the factory works in repos it doesn't own.
+- A global `ENABLE_CLAUDEAI_MCP_SERVERS=false` would also remove the claude.ai Figma connector that the design factory needs.
+
+This stays open until T3 supports a per-provider-instance environment, which would make a second Claude instance for factory seats possible. At about 15k per Claude thread, roughly 60k per run, it's small next to the other changes.
 
 ## Models unchanged (Q15, Q17)
 
@@ -126,7 +138,8 @@ The final comment gets one **Usage** line with per-stage totals and the run tota
 | `alves-factory-plan/SKILL.md` | Revise reads only what Issues cite; size check in step 6; owner answers as Issues |
 | `alves-factory-plan/references/plan-format.md` | Contract-level tasks, exact-text exceptions, implementer rules |
 | `alves-factory-plan/assets/default-planner.json` (new) | Bundled Planner seats |
-| `alves-factory-review/SKILL.md` | Delta rounds: diff input, medium effort, `delta_options` |
+| `alves-factory-review/SKILL.md` | Delta rounds: diff input, medium effort, `delta_options`; the summary comes from a script |
+| `alves-factory-review/scripts/summary.py` (new) | Writes `summary.md` from `decision.json`, so no agent reads the reviews to summarise them |
 | `alves-factory-review/references/reviewer-brief.md`, `review-schema.md` | Delta round rules and Issue `scope` |
 | `alves-factory-review/scripts/gate.py` | `scope` validation and counting, `--accept-flag`, revision cap per run |
 | `alves-factory-implement/SKILL.md` | Claim refuses `gate:unreviewed` |

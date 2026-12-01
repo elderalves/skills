@@ -29,6 +29,8 @@ Maps an Upstream ticket to the project the factory works in. Example: [projects.
 - `linear_team`: the Factory tracker team whose statuses match [linear-record.md](linear-record.md).
 - `council`: optional shared Council seats for every project. See **Council targets** below.
 - `councils`: optional named Councils that project entries refer to by name. See **Council targets** below.
+- `planner`: optional shared Planner seats for every project. See **Planner seats** below.
+- `planners`: optional named Planner seats that project entries refer to by name. See **Planner seats** below.
 - `projects`: tried in order; the first whose `match` is a prefix of the Upstream reference selects that prefix. Several entries may share one `match` when one Upstream tracker feeds several repos (a Jira project covering several apps): see **One prefix, several repos** below.
   - `match`: a Jira key prefix (`PROJ-`), `github:<owner>/<repo>#` for GitHub Issues, or `linear-project:<Linear project name>` for **Native tickets**. A `linear-project:` entry matches a Factory ticket in that Linear project with no Upstream link; it never matches by prefix.
   - `repo`: path of the project checkout on the runner: absolute, or starting with `~/` for the home directory, so one `projects.json` serves Windows, Linux and macOS. Keep checkouts at `~/Projects/<org>/repos/<name>` on every machine (on Windows a junction from `~/Projects` to another drive or folder works).
@@ -40,6 +42,7 @@ Maps an Upstream ticket to the project the factory works in. Example: [projects.
   - `github_account`: optional; the gh account that can reach the repo. See **GitHub account** below.
   - `pr_ready`: optional; `draft` (the default) leaves every PR a draft until the owner promotes it, and `auto` lets the implementation run promote it when the ready check passes ([ready-check.md](../../alves-factory-implement/references/ready-check.md)). Only this switch is per project: the ready check's conditions are fixed.
   - `council`: optional; this project's Council seats, as the name of an entry in `councils` or an inline object.
+  - `planner`: optional; this project's Planner seats, as the name of an entry in `planners` or an inline object.
   - `discovery`: optional; an object, which may be `{}`, that turns on the daily Discovery pass for this entry. See **Discovery** below.
   - `ux_audit`: optional; the requested UX review's project publishing destination. `provider` is `notion` or `confluence`; `account` names the intended account; `parent_page` is explicit. Confluence additionally needs `site`, `space_id` or `space_key`, and `auth` credential-reference names. See [native UX publication](../../ux-validation/references/publication.md). This enables requested audit publishing, not scheduled reviews or a general PR UX gate.
 
@@ -109,6 +112,7 @@ The example omits unrelated project fields. Metronome seats Opus twice (through 
 | `target.providerInstanceId` | The T3 connection, such as `codex`, `claudeAgent`, `opencode` or `acpRegistry_github_copilot`. |
 | `target.model` | Required. The exact model ID in that connection's catalog. IDs differ between connections: Claude's `claude-opus-5-5` is Copilot's `claude-opus-5.5`. |
 | `target.options` | Optional model settings, using that model's T3 option IDs and string or boolean values. When omitted, the reviewer chooses high reasoning with the model's own option ID. `{}` uses provider defaults. |
+| `delta_options` | Optional, Council seats only: the options sent in a **Delta round** instead of `target.options`. When omitted, a Delta round sends `target.options` with the model's reasoning option set to `medium`. |
 
 A seat names nothing else: the old `provider` label is gone, and a config that still has it stops the run Blocked with a message saying so. List a connection's models and option IDs with T3's `orchestrator_capabilities`.
 
@@ -117,14 +121,36 @@ A seat names nothing else: the old `provider` label is gone, and a config that s
 The resolver snapshots the merged seats for one run and checks them against the policy:
 
 ```sh
-python <run-skill-dir>/scripts/council.py --project "PROJ-" [--linear-project <name>] [--policy <file> ...] --out <work-dir>/council.json
+python <run-skill-dir>/scripts/council.py --project "PROJ-" [--linear-project <name>] [--policy <file> ...] --out <work-dir>/council.json --planner-out <work-dir>/planner.json
 ```
 
-`--project` is the exact `match` value of the entry already selected by the run, and `--linear-project` its `linear_project` when several entries share that match. `--policy` takes the same layers the run passes to the review (see **Policy files**). `--config <file>` overrides the default `~/.alves-factory/projects.json`. Exit `2` identifies an unreadable file, an invalid seat, an unknown Council name, a missing project, or a Council that cannot reach the policy's `min_models`. The resolver validates structure; the review checks each connection, model and option against T3's catalog before dispatch, and an unavailable seat stops the run Blocked.
+`--project` is the exact `match` value of the entry already selected by the run, and `--linear-project` its `linear_project` when several entries share that match. `--policy` takes the same layers the run passes to the review (see **Policy files**). `--config <file>` overrides the default `~/.alves-factory/projects.json`. Exit `2` identifies an unreadable file, an invalid seat, an unknown Council or Planner name, a missing project, or a Council that cannot reach the policy's `min_models`. The resolver validates structure; the review checks each connection, model and option against T3's catalog before dispatch, and an unavailable seat stops the run Blocked.
 
 The run passes `--council <work-dir>/council.json` to every review round. Each round writes the seats with the options actually sent to `round-<N>/council.json`, and the gate checks every review against it. Config edits affect new runs; an active run keeps its snapshot.
 
-These settings choose Council reviewers only. The triage, planning and implementation threads run on the model set on the T3 scheduled task that starts them.
+These settings choose Council reviewers only. The triage, planning and implementation threads run on the default model of the T3 project that starts them (a scheduled task has no model of its own); the Plan itself is written and revised on the **Planner seats**.
+
+## Planner seats
+
+A planning run writes each Plan, and each Revise of it, in a fresh subagent on a **Planner seat**: `plan` for a Plan from scratch, `revise` for a Revise. Each seat is a `target` exactly as in **Council targets** (no `delta_options`). Seats resolve in the same layers, each replacing whole seats:
+
+1. The [bundled default](../../alves-factory-plan/assets/default-planner.json): `claude-opus-5-5` via `claudeAgent` with `effort: high` to plan, `claude-sonnet-5-5` via `claudeAgent` with `effort: high` to revise.
+2. The top-level `planner` in `~/.alves-factory/projects.json`, for every project.
+3. The matched project entry's `planner`: the name of an entry in the top-level `planners`, or an inline object. A name missing from `planners` stops the run Blocked.
+
+```json
+{
+  "planners": {
+    "codex": { "plan": { "target": { "providerInstanceId": "codex", "model": "gpt-6.2-sol", "options": { "reasoningEffort": "high" } } } }
+  },
+  "projects": [
+    { "match": "PCS-", "planner": "codex" },
+    { "match": "RTP-", "linear_project": "Explore Frontend", "planner": { "revise": { "target": { "providerInstanceId": "claudeAgent", "model": "claude-opus-5-5" } } } }
+  ]
+}
+```
+
+`council.py --planner-out <work-dir>/planner.json` writes the run's snapshot alongside `council.json`; the run dispatches each seat exactly as given and stops Blocked when one is unavailable, as for Council seats. A planner on the same model as a Council seat is allowed.
 
 ## GitHub account
 
