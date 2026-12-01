@@ -40,7 +40,7 @@ class Resolve(unittest.TestCase):
     def test_existing_projects_use_the_pinned_default_council(self):
         result = council.resolve(config(), "PCS-")
         self.assertEqual(result, {
-            "requirements": seat("codex", "gpt-6.2-sol"),
+            "requirements": seat("codex", "gpt-6.1-terra", reasoningEffort="medium"),
             "architecture": seat("claudeAgent", "claude-opus-5-5"),
             "testing-risk": seat("opencode", "opencode-go/muse-spark-1.3-contributor", variant="high"),
         })

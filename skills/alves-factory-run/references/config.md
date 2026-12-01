@@ -78,7 +78,7 @@ The example omits unrelated project fields.
 
 Each Council has three lenses: `requirements`, `architecture` and `testing-risk`. Each lens has a **seat**: the T3 connection and the exact model that review it. Seats resolve in this order, each layer replacing whole lenses and leaving the others as they were:
 
-1. The [bundled default Council](../../alves-factory-review/assets/default-council.json): `gpt-6.2-sol` via `codex` for requirements, `claude-opus-5-5` via `claudeAgent` for architecture, `opencode-go/muse-spark-1.3-contributor` via `opencode` for testing/risk.
+1. The [bundled default Council](../../alves-factory-review/assets/default-council.json): `gpt-6.1-terra` via `codex` with `reasoningEffort: medium` for requirements, `claude-opus-5-5` via `claudeAgent` for architecture, `opencode-go/muse-spark-1.3-contributor` via `opencode` for testing/risk.
 2. The top-level `council` in `~/.alves-factory/projects.json`, for every project.
 3. The matched project entry's `council`: either the name of an entry in the top-level `councils`, or an inline object.
 

@@ -1,6 +1,10 @@
 {
   "requirements": {
-    "target": { "providerInstanceId": "codex", "model": "gpt-6.2-sol" }
+    "target": {
+      "providerInstanceId": "codex",
+      "model": "gpt-6.1-terra",
+      "options": { "reasoningEffort": "medium" }
+    }
   },
   "architecture": {
     "target": { "providerInstanceId": "claudeAgent", "model": "claude-opus-5-5" }
