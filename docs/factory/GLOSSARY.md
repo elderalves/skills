@@ -72,6 +72,14 @@ _Avoid_: spec, design, proposal
 One reviewer's evaluation of one revision of a Plan, scoring each rubric criterion against evidence and naming its Blockers and Issues.
 _Avoid_: council review, vote
 
+**Delta round**:
+A Council round after a Revise, in which every seat checks only the previous round's Issues and the parts of the Plan the Revise changed. A new Issue in text the Revise left untouched can't stop the Plan.
+_Avoid_: re-review, follow-up round
+
+**Planner seat**:
+The T3 connection and exact model configured to write a project's Plans (the plan seat) or to revise them (the revise seat).
+_Avoid_: planner model, planning target
+
 **Council**:
 The set of independent reviewers who each review the same revision in one round: of a Plan, of a diff, or of a design. A design Council has its own seats and rubric.
 _Avoid_: panel, review board, design council (as a separate body)
@@ -99,6 +107,10 @@ _Avoid_: finding, comment, nit
 **Risk flag**:
 A declared property of a Plan, such as a data migration or an auth change, that raises the bar the Plan must clear. An **escalate** flag sends the Plan to the owner before any code; a **strict** flag lets it pass on its own only when every reviewer approves and every risk score reaches the strict bar.
 _Avoid_: high risk, danger
+
+**Accepted flag**:
+An escalate-tier Risk flag that the owner has accepted for one Factory ticket. For that ticket's Plans, it raises the bar the way a strict flag does, instead of sending the Plan to the owner.
+_Avoid_: override, waiver
 
 **Gate decision**:
 The outcome of a Council round under the factory's policy: Implement, Revise or Escalate.
