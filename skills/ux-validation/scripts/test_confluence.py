@@ -1,6 +1,7 @@
 import copy
 import json
 import os
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ import urllib.parse
 
 import audit
 import confluence
+import publication
 import render_evidence
 from test_audit import fixture
 
@@ -77,6 +79,15 @@ class ConfluenceBehavior(unittest.TestCase):
         self.assertEqual(self.remote.creates, 1)
         self.assertEqual(len(self.remote.files), uploads)
 
+    def test_repeated_task_titles_get_a_readable_suffix_without_reusing_another_run(self):
+        title = publication.prepare(self.root, ENTRY)["title"]
+        self.remote.records["other"] = {"id": "other", "title": title, "parentId": "parent",
+                                        "body": {"storage": {"value": "<p>A different run</p>"}}}
+        result = confluence.publish(self.root, ENTRY, self.remote)
+        self.assertEqual(result["page"]["id"], "page1")
+        self.assertEqual(self.remote.page("page1")["title"], title + " (2)")
+        self.assertEqual(confluence.publish(self.root, ENTRY, self.remote)["page"]["id"], "page1")
+
     def test_human_edits_are_not_overwritten_by_retry(self):
         confluence.publish(self.root, ENTRY, self.remote)
         self.remote.records["page1"]["body"]["storage"]["value"] += "<p>Human note</p>"
@@ -88,7 +99,8 @@ class ConfluenceBehavior(unittest.TestCase):
         confluence.publish(self.root, ENTRY, self.remote)
         fid = audit.load(self.root)["report"]["findings"][0]["id"]
         body = self.remote.records["page1"]["body"]["storage"]["value"]
-        changed = body.replace(fid, f'<ac:inline-comment-marker ac:ref="comment-1">{fid}</ac:inline-comment-marker>', 1)
+        selected = f'<strong>Finding ID:</strong> {fid}'
+        changed = body.replace(selected, selected.replace(fid, f'<ac:inline-comment-marker ac:ref="comment-1">{fid}</ac:inline-comment-marker>'), 1)
         self.remote.records["page1"]["body"]["storage"]["value"] = changed
         result = confluence.publish(self.root, ENTRY, self.remote)
         self.assertEqual(result["status"], "complete")
@@ -105,6 +117,62 @@ class ConfluenceBehavior(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "configured space"):
             confluence.publish(self.root, entry, self.remote)
         self.assertEqual(self.remote.creates, 0)
+
+    def legacy_discussion(self):
+        confluence.publish(self.root, ENTRY, self.remote)
+        fid = audit.load(self.root)["report"]["findings"][0]["id"]
+        heading = f'<h2><ac:inline-comment-marker ac:ref="original-thread">{fid} — Save action is hard to locate</ac:inline-comment-marker></h2>'
+        body = f'<h2>Task and outcome</h2><p>Original report</p>{heading}'
+        self.remote.records["page1"]["body"]["storage"]["value"] = body
+        state = audit.read(self.root / "publication.json")
+        state.pop("layout_version")
+        state["body_sha256"] = audit.digest(body.encode())
+        state["body_without_inline_markers_sha256"] = audit.digest(confluence.without_inline_markers(body).encode())
+        audit.write(self.root / "publication.json", state)
+        return fid, heading
+
+    def test_explicit_restyle_keeps_discussion_block_and_package_retries_stable(self):
+        fid, heading = self.legacy_discussion()
+        result = confluence.publish(self.root, ENTRY, self.remote, restyle=True)
+        body = self.remote.page("page1")["body"]["storage"]["value"]
+        self.assertIn(heading, body)
+        self.assertLess(body.index("At a glance"), body.index(heading))
+        self.assertIn("Download audit package", body)
+        self.assertNotIn("[run-", self.remote.page("page1")["title"])
+        count = len(self.remote.files)
+        again = confluence.publish(self.root, ENTRY, self.remote)
+        self.assertEqual(again["package"]["sha256"], result["package"]["sha256"])
+        self.assertEqual(len(self.remote.files), count)
+        self.assertIn(heading, self.remote.page("page1")["body"]["storage"]["value"])
+
+    def test_restyle_retains_human_edits_until_reconciled(self):
+        self.legacy_discussion()
+        self.remote.records["page1"]["body"]["storage"]["value"] += "<p>Human correction</p>"
+        with self.assertRaisesRegex(ValueError, "published text changed"):
+            confluence.publish(self.root, ENTRY, self.remote, restyle=True)
+        self.assertIn("Human correction", self.remote.page("page1")["body"]["storage"]["value"])
+
+    def test_restyle_refuses_to_recreate_unmapped_discussion_blocks(self):
+        with self.assertRaisesRegex(ValueError, "targeted native migration"):
+            confluence.discussion_headings('<p><ac:inline-comment-marker ac:ref="x">Human selection</ac:inline-comment-marker></p>', [])
+
+    def test_cloud_attachment_serialization_keeps_one_package_link_across_retry_and_recovery(self):
+        original_request = self.remote.request
+        def cloud_request(method, path, data=None, *args, **kwargs):
+            if method == "PUT":
+                data = copy.deepcopy(data)
+                data["body"]["value"] = re.sub(r'(<ri:attachment ri:filename="[^"]+")\s*/>', r'\1 ri:version-at-save="1" />', data["body"]["value"])
+            return original_request(method, path, data, *args, **kwargs)
+        self.remote.request = cloud_request
+        first = confluence.publish(self.root, ENTRY, self.remote)
+        again = confluence.publish(self.root, ENTRY, self.remote)
+        self.assertEqual(first["package"]["sha256"], again["package"]["sha256"])
+        self.assertEqual(self.remote.page("page1")["body"]["storage"]["value"].count("Download audit package"), 1)
+        recovered = Path(self.temp.name) / "recovered"
+        audit.recover(self.root / "downloaded-package.zip", recovered, again["package"]["sha256"])
+        restored = confluence.publish(recovered, ENTRY, self.remote)
+        self.assertEqual(restored["page"]["id"], first["page"]["id"])
+        self.assertEqual(restored["package"]["sha256"], first["package"]["sha256"])
 
     def test_credentials_are_not_forwarded_to_download_redirect(self):
         request = urllib.request.Request("https://example.atlassian.net/wiki/download/x",

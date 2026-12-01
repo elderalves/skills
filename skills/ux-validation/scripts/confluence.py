@@ -20,6 +20,7 @@ import uuid
 
 import audit
 import publication
+from native_report import package_link, LAYOUT_VERSION
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "alves-factory-run" / "scripts"))
 from factory_home import factory_home
@@ -131,7 +132,33 @@ def without_inline_markers(content):
     return re.sub(r"</?ac:inline-comment-marker\b[^>]*>", "", content)
 
 
-def publish(root, entry, client=None):
+PACKAGE_LINK = r'<p>\s*<ac:link>\s*<ri:attachment\b(?=[^>]*\bri:filename="audit-[a-f0-9]{64}\.zip")[^>]*/>\s*<ac:plain-text-link-body><!\[CDATA\[Download audit package\]\]></ac:plain-text-link-body>\s*</ac:link>\s*</p>'
+
+
+def comparable_body(content, layout_version):
+    content = without_inline_markers(content)
+    return re.sub(PACKAGE_LINK, "", content) if layout_version == LAYOUT_VERSION else content
+
+
+def discussion_headings(content, finding_ids):
+    """Keep the exact native selection and parent block for every migrated discussion."""
+    kept = {}
+    for match in re.finditer(r"<h([1-6])\b[^>]*>.*?</h\1>", content, re.DOTALL):
+        block = match.group()
+        if "<ac:inline-comment-marker" not in block:
+            continue
+        matches = [fid for fid in finding_ids if fid in without_inline_markers(block)]
+        if len(matches) != 1 or matches[0] in kept:
+            raise ValueError("discussion heading cannot be associated with exactly one finding")
+        kept[matches[0]] = block
+    all_markers = re.findall(r'<ac:inline-comment-marker\b[^>]*>.*?</ac:inline-comment-marker>', content, re.DOTALL)
+    if sorted(all_markers) != sorted(m for block in kept.values() for m in re.findall(
+            r'<ac:inline-comment-marker\b[^>]*>.*?</ac:inline-comment-marker>', block, re.DOTALL)):
+        raise ValueError("retain this layout: discussions outside finding headings require a targeted native migration")
+    return kept
+
+
+def publish(root, entry, client=None, restyle=False):
     root = Path(root)
     plan = publication.prepare(root, entry)
     config = plan["destination"]
@@ -146,9 +173,22 @@ def publish(root, entry, client=None):
         raise ValueError("configured Confluence parent does not match the configured space key")
     state = audit.read(root / "publication.json")
     if not state["page"]:
-        query = urllib.parse.urlencode({"title": plan["title"], "space-id": space_id, "limit": 100})
-        matches = [p for p in client.pages("/wiki/api/v2/pages?" + query)
-                   if p.get("title") == plan["title"] and str(p.get("parentId")) == str(config["parent_page"])]
+        base_title = plan["title"]
+        for number in range(1, 1001):
+            query = urllib.parse.urlencode({"title": plan["title"], "space-id": space_id, "limit": 100})
+            titled = [p for p in client.pages("/wiki/api/v2/pages?" + query) if p.get("title") == plan["title"]]
+            matches = [p for p in titled if str(p.get("parentId")) == str(config["parent_page"])
+                       and plan["run_id"] in client.page(str(p["id"]))["body"]["storage"]["value"]]
+            if matches or not titled:
+                break
+            if state["create_intent"]:
+                raise ValueError("another run occupies the recorded title; reconcile the ambiguous creation")
+            plan["title"] = f"{base_title} ({number + 1})"
+        else:
+            raise ValueError("no available report title; choose a concise title before publishing")
+        state["title"] = plan["title"]
+        publication.save(root, state)
+        audit.write(root / "publication-plan.json", plan)
         if len(matches) > 1:
             raise ValueError("multiple pages match this run; reconcile before writing")
         if matches:
@@ -172,10 +212,19 @@ def publish(root, entry, client=None):
     if state["page"]["url"] != url:
         state = publication.record_page(root, pid, url)
     original = page.get("body", {}).get("storage", {}).get("value", "")
-    if state.get("body_sha256") and audit.digest(original.encode()) != state["body_sha256"]:
-        expected = state.get("body_without_inline_markers_sha256", state["body_sha256"])
-        if audit.digest(without_inline_markers(original).encode()) != expected:
+    has_body = bool(state.get("body_sha256") or state.get("body_without_inline_markers_sha256"))
+    if has_body and audit.digest(original.encode()) != state.get("body_sha256"):
+        expected = state.get("body_without_inline_markers_sha256") or state.get("body_sha256")
+        pending = state.get("layout_update", {})
+        resumed = pending.get("to_sha256") == audit.digest(comparable_body(original, LAYOUT_VERSION).encode())
+        if audit.digest(comparable_body(original, state.get("layout_version")).encode()) != expected and not resumed:
             raise ValueError("published text changed; capture it as feedback before any report update")
+    if has_body and state.get("layout_version") != LAYOUT_VERSION and not restyle:
+        raise ValueError("existing report needs an explicit restyle to migrate its layout")
+    if restyle:
+        audit.snapshot(root, "published-content", page)
+        state["preserved_headings"] = discussion_headings(original, [f["id"] for f in audit.load(root)["report"]["findings"]])
+        publication.save(root, state)
     remote = {a["title"]: a for a in client.attachments(pid)}
     filenames = {}
     for asset in plan["assets"]:
@@ -187,23 +236,33 @@ def publish(root, entry, client=None):
         if audit.digest(data) != asset["sha256"]:
             raise ValueError("Confluence evidence attachment checksum mismatch")
         publication.record_upload(root, asset["file"], filename, data)
-    body = publication.storage(plan["sections"], filenames)
-    if not state.get("body_sha256"):
+    body = publication.storage(plan["sections"], filenames, state.get("preserved_headings"), state.get("package", {}).get("filename"))
+    if not has_body or restyle:
         page = client.page(pid)
         current = page.get("body", {}).get("storage", {}).get("value", "")
         placeholder = f"<p>UX-AUDIT RUN {plan['run_id']}</p>"
-        if current not in (placeholder, body):
+        if restyle and current != original:
+            raise ValueError("page changed during layout preparation; preserve the current content and retry")
+        if not restyle and current not in (placeholder, body):
             raise ValueError("page contains unrecognized or edited text; capture it as feedback before updating")
-        if current != body:
+        if current != body or page["title"] != plan["title"]:
+            if restyle:
+                state = audit.read(root / "publication.json")
+                state["layout_update"] = {"from_sha256": audit.digest(current.encode()),
+                                          "to_sha256": audit.digest(comparable_body(body, LAYOUT_VERSION).encode())}
+                publication.save(root, state)
             client.request("PUT", f"/wiki/api/v2/pages/{pid}", {
-                "id": pid, "status": "current", "title": page["title"],
+                "id": pid, "status": "current", "title": plan["title"],
                 "body": {"representation": "storage", "value": body},
                 "version": {"number": page["version"]["number"] + 1}})
     fetched = client.page(pid)
     content = fetched["body"]["storage"]["value"]
     state = audit.read(root / "publication.json")
+    state.pop("layout_update", None)
+    state["page"]["url"] = client.url(fetched.get("_links", {}).get("webui", f"/wiki/pages/{pid}"))
+    state["layout_version"] = LAYOUT_VERSION
     state["body_sha256"] = audit.digest(content.encode())
-    state["body_without_inline_markers_sha256"] = audit.digest(without_inline_markers(content).encode())
+    state["body_without_inline_markers_sha256"] = audit.digest(comparable_body(content, LAYOUT_VERSION).encode())
     publication.save(root, state)
     mappings = {f["id"]: {"page_id": pid, "selected_text": f["id"]}
                 for f in audit.load(root)["report"]["findings"]}
@@ -215,6 +274,20 @@ def publish(root, entry, client=None):
     downloaded.write_bytes(client.request("GET", attachment["_links"]["download"], binary=True))
     receipt = {"sha256": package["sha256"], "attachment_id": attachment["id"], "filename": filename,
                "page_id": pid, "provider": "confluence"}
+    linked = re.sub(PACKAGE_LINK, "", content) + package_link(filename)
+    if linked != content:
+        current = client.page(pid)
+        if current["body"]["storage"]["value"] != content:
+            raise ValueError("page changed during publication; preserve the current content and retry")
+        client.request("PUT", f"/wiki/api/v2/pages/{pid}", {
+            "id": pid, "status": "current", "title": current["title"],
+            "body": {"representation": "storage", "value": linked},
+            "version": {"number": current["version"]["number"] + 1}})
+        content = client.page(pid)["body"]["storage"]["value"]
+        state = audit.read(root / "publication.json")
+        state["body_sha256"] = audit.digest(content.encode())
+        state["body_without_inline_markers_sha256"] = audit.digest(comparable_body(content, LAYOUT_VERSION).encode())
+        publication.save(root, state)
     return publication.verify(root, content, downloaded, receipt, mappings)
 
 
@@ -264,15 +337,15 @@ def retrieve_feedback(root, client=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["publish", "feedback"])
+    parser.add_argument("command", choices=["publish", "restyle", "feedback"])
     parser.add_argument("run", type=Path)
     parser.add_argument("--entry", type=Path)
     args = parser.parse_args(argv)
     try:
-        if args.command == "publish":
+        if args.command in {"publish", "restyle"}:
             if not args.entry:
                 raise ValueError("--entry is required to publish")
-            result = publish(args.run, audit.read(args.entry))
+            result = publish(args.run, audit.read(args.entry), restyle=args.command == "restyle")
         else:
             result = retrieve_feedback(args.run)
         print(json.dumps(result, indent=2, ensure_ascii=False))

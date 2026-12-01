@@ -213,3 +213,17 @@ _Avoid_: timeout, TTL
 **Trigger owner**:
 The one Runner whose scheduled tasks receive a project's triggers: its webhooks point there and its sweep runs there. Any Runner may be able to run a project, but each project has exactly one Trigger owner at a time, so no ticket is acted on twice.
 _Avoid_: main machine, factory machine, the runner (alone)
+
+## Mention replies
+
+**Upstream mention**:
+A comment on an Upstream ticket that mentions the factory's owner.
+_Avoid_: tag, ping, Jira mention
+
+**Mention reply**:
+The factory's comment answering one Upstream mention, posted as the owner.
+_Avoid_: auto-reply, bot response, Jira reply
+
+**Reply Council**:
+The set of independent reviewers who each judge the same Mention reply draft for accuracy in one round.
+_Avoid_: council review, validation council, accuracy panel

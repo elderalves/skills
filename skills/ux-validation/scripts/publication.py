@@ -12,8 +12,10 @@ import re
 import sys
 from contextlib import contextmanager
 import tempfile
+from urllib.parse import urlsplit
 
 import audit
+from native_report import report_sections, render_category, markdown, storage, walk_sections, LAYOUT_VERSION
 
 
 def save(root, state):
@@ -43,125 +45,6 @@ def destination(entry):
     return dict(config)
 
 
-def report_sections(root):
-    root = Path(root)
-    record = audit.load(root)
-    report = record["report"]
-    evidence = audit.read(root / "evidence.json") if (root / "evidence.json").exists() else {}
-    identity = f"UX-AUDIT {record['audit_id']} RUN {record['run_id']}"
-    sections = [{"key": "identity", "heading": "Task and outcome", "text": [
-        identity, f"Task: {report['scope']['task']}", f"User: {report['scope']['user']}",
-        f"Application: {report['scope']['url']}",
-        f"Outcome: {report['outcome']['status']} — {report['outcome']['observation']}",
-        f"Environment: {record['context']['environment']}; build: {record['context'].get('build') or 'unknown'}",
-        f"Captured: {record['created_at']}",
-        *[f"Coverage gap: {gap}" for gap in report["coverage"]["gaps"]],
-        *[f"Reviewer {lens}: {report['coverage']['reviewers'][lens]['status']}" for lens in audit.LENSES],
-    ]}]
-    acceptance_path = root / "acceptance.json"
-    if record.get("previous_run_id"):
-        if acceptance_path.exists():
-            result = audit.read(acceptance_path)
-            if result.get("run_id") != record["run_id"]:
-                raise ValueError("revalidation acceptance belongs to another run")
-            sections[0]["text"].extend([
-                f"Revalidation acceptance: {result['result']}",
-                "Addressed selected source findings: " + (", ".join(result.get("addressed_findings", [])) or "none verified"),
-                "Remaining or unverified selected source findings: " + (", ".join(result.get("remaining_findings", [])) or "none"),
-                "Other source findings not reassessed for acceptance: " + (", ".join(result.get("not_reassessed_findings", [])) or "none"),
-                "Comparability: " + ("same task and stated starting conditions" if result.get("comparable") else "limited or unverified"),
-            ])
-            sections[0]["text"].extend(f"Acceptance detail: {reason}" for reason in result.get("reasons", []))
-        else:
-            sections[0]["text"].append("Revalidation acceptance: unverified; selected source finding dispositions are unavailable")
-    sections.append({"key": "findings", "heading": "Important findings", "text": []})
-    for finding in sorted(report["findings"], key=lambda f: (f.get("priority", "P9"), f["id"])):
-        category = render_category(finding["category"])
-        label = f"{category}" + (f" · {finding['priority']}" if finding.get("priority") else "")
-        text = [label, f"Observation / recommendation: {finding['what']}", f"User impact: {finding['why']}",
-                f"Evidence steps: {', '.join(map(str, finding['steps']))}",
-                f"Confidence: {finding['confidence']}"]
-        if finding.get("review_note"):
-            text.append(f"Reviewer disagreement: {finding['review_note']}")
-        sections.append({"key": finding["id"], "heading": f"{finding['id']} — {finding['title']}",
-                         "text": text})
-    sections.append({"key": "walkthrough", "heading": "Annotated walkthrough", "text": []})
-    for index, step in enumerate(report["steps"], 1):
-        item = {"key": step["id"], "heading": f"Step {index} — {step['action']}",
-                "text": [step["observation"]], "assets": []}
-        if step["id"] in evidence:
-            item["assets"].append(evidence[step["id"]]["annotated"])
-            for detail in evidence[step["id"]]["details"]:
-                item["text"].append(f"Marker {detail['marker']}: {detail['finding_id'] or 'walkthrough context'}")
-                item["assets"].append(detail["file"])
-        elif "image" in step:
-            raise ValueError("run render_evidence.py before preparing a publication with screenshots")
-        if "clip" in step:
-            item["assets"].append(step["clip"]["file"])
-        sections.append(item)
-    sections.extend([
-        {"key": "recommendations", "heading": "Recommendations", "text": [
-            f"{f['id']}: {f['what']}" for f in report["findings"] if f["category"] != "good"]},
-        {"key": "history", "heading": "Assessment history", "text": [
-            "Original assessment and evidence are preserved in the audit package.",
-            "Human feedback and explained revisions are retained separately.",
-            *([f"Previous validation run: {record['previous_run_id']}"] if record.get("previous_run_id") else [])]},
-    ])
-    source = root / "previous-report.json"
-    if source.exists():
-        previous = audit.read(source)
-        sections[-1]["links"] = [{"label": "Original validation report", "url": previous["url"]}]
-    for path in sorted((root / "history" / "assessments").glob("*.json"),
-                       key=lambda p: audit.read(p)["captured_at"]):
-        content = audit.read(path)["content"]
-        sections[-1]["text"].append(f"Revision: {content['reason']}")
-        for change in content["changes"]:
-            details = "; ".join(f"{key}: {value}" for key, value in change["assessment"].items())
-            sections[-1]["text"].append(f"{change['finding_id']} — {details}")
-    return sections
-
-
-def render_category(category):
-    return {"fix": "Needs to be Fixed", "improvement": "Needs Improvement",
-            "idea": "Idea", "good": "Good!"}[category]
-
-
-def markdown(sections, uploads=None):
-    uploads = uploads or {}
-    lines = []
-    for section in sections:
-        lines.extend([f"## {section['heading']}", ""])
-        for paragraph in section["text"]:
-            lines.extend([paragraph, ""])
-        for link in section.get("links", []):
-            url, label = escape(link["url"], quote=True), escape(link["label"])
-            if "notion.com/" in link["url"] or "notion.so/" in link["url"]:
-                lines.extend([f'<mention url="{url}">{label}</mention>', ""])
-            else:
-                lines.extend([f'[{label}]({link["url"]})', ""])
-        for name in section.get("assets", []):
-            upload = uploads.get(name)
-            source = upload.get("source") if isinstance(upload, dict) else upload
-            lines.extend([source or f"UPLOAD_REQUIRED: {name}", ""])
-    return "\n".join(lines)
-
-
-def storage(sections, filenames):
-    parts = []
-    for section in sections:
-        parts.append(f"<h2>{escape(section['heading'])}</h2>")
-        parts.extend(f"<p>{escape(text)}</p>" for text in section["text"])
-        for link in section.get("links", []):
-            parts.append(f'<p><a href="{escape(link["url"], quote=True)}">{escape(link["label"])}</a></p>')
-        for name in section.get("assets", []):
-            filename = escape(filenames[name], quote=True)
-            if Path(name).suffix.lower() in {".mp4", ".webm"}:
-                parts.append(f'<p><ac:link><ri:attachment ri:filename="{filename}"/></ac:link></p>')
-            else:
-                parts.append(f'<ac:image><ri:attachment ri:filename="{filename}"/></ac:image>')
-    return "".join(parts)
-
-
 def prepare(root, entry):
     root = Path(root)
     record = audit.load(root)
@@ -178,21 +61,22 @@ def prepare(root, entry):
     else:
         state = {"version": 1, "audit_id": record["audit_id"], "run_id": record["run_id"],
                  "destination": config, "status": "pending", "page": None, "uploads": {},
-                 "finding_mappings": {}, "create_intent": False}
+                 "finding_mappings": {}, "create_intent": False, "layout_version": LAYOUT_VERSION}
     sections = report_sections(root)
-    asset_names = sorted({a for section in sections for a in section.get("assets", [])})
+    asset_names = sorted({a for section in walk_sections(sections) for a in section.get("assets", [])})
     assets = [{"file": name, "sha256": audit.digest(audit.relative_file(root, name).read_bytes()),
                "filename": f"{record['run_id']}-{audit.digest(name.encode())[:8]}-{Path(name).name}"} for name in asset_names]
     for asset in assets:
         previous = state["uploads"].get(asset["file"])
         if previous and isinstance(previous, dict) and previous.get("sha256") != asset["sha256"]:
             raise ValueError("published derived evidence changed; preserve the earlier publication")
-    plan = {"title": f"UX Audit — {record['report']['scope']['task'][:140]} [{record['run_id']}]",
+    plan = {"title": state.get("title") or f"UX audit — {record['report']['scope']['task'][:100]}",
+            "layout_version": LAYOUT_VERSION,
             "run_id": record["run_id"], "destination": config, "sections": sections, "assets": assets,
             "next": "resume" if state["page"] else ("recover-page" if state["create_intent"] else "lookup-before-create")}
     audit.write(root / "publication-plan.json", plan)
     save(root, state)
-    (root / "report.md").write_text(markdown(sections, state["uploads"]), encoding="utf-8")
+    (root / "report.md").write_text(markdown(sections, state["uploads"], {**state.get("finding_mappings", {}), **state.get("navigation", {})}), encoding="utf-8")
     filenames = {a["file"]: a["filename"] for a in assets}
     (root / "report.storage.xml").write_text(storage(sections, filenames), encoding="utf-8")
     return plan
@@ -248,6 +132,28 @@ def record_anchors(root, mappings):
     return state
 
 
+def record_navigation(root, mappings):
+    state = audit.read(Path(root) / "publication.json")
+    known = {s["key"] for s in walk_sections(report_sections(root))}
+    if not set(mappings) <= known:
+        raise ValueError("navigation references an unknown report section")
+    for mapping in mappings.values():
+        validate_notion_link(state, mapping)
+    state["navigation"] = {**state.get("navigation", {}), **mappings}
+    save(root, state)
+    return state
+
+
+def validate_notion_link(state, mapping):
+    url = mapping.get("url", "") if isinstance(mapping, dict) else ""
+    parsed = urlsplit(url)
+    if (parsed.scheme != "https" or not parsed.fragment or not state.get("page")
+            or state["page"]["id"].replace("-", "") not in parsed.path.replace("-", "")
+            or not (parsed.hostname in {"notion.so", "www.notion.so", "app.notion.com"}
+                    or (parsed.hostname or "").endswith(".notion.site"))):
+        raise ValueError("navigation needs an actual native block URL on this Notion report")
+
+
 def link_source(root, source_receipt):
     record = audit.load(root)
     if (source_receipt.get("audit_id") != record["audit_id"]
@@ -279,7 +185,7 @@ def verify(root, content, downloaded_package, package_receipt, finding_mappings)
         value = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", value)
         return " ".join(re.findall(r"\w+", value.casefold()))
     actual = normalized(content, native=True)
-    for section in report_sections(root):
+    for section in walk_sections(report_sections(root)):
         for text in [section["heading"], *section["text"]]:
             if normalized(text) not in actual:
                 raise ValueError(f"published content is missing native report text in {section['heading']}")
@@ -291,10 +197,19 @@ def verify(root, content, downloaded_package, package_receipt, finding_mappings)
            or state["uploads"][a["file"]].get("sha256") != a["sha256"] for a in assets):
         raise ValueError("published evidence downloads have not been verified")
     raw_content = unescape(content)
-    for section in report_sections(root):
+    for section in walk_sections(report_sections(root)):
         for link in section.get("links", []):
-            if link["url"] not in raw_content:
+            if "url" in link and link["url"] not in raw_content:
                 raise ValueError("published revalidation is missing its original report link")
+            if "target" in link and state.get("layout_version") == LAYOUT_VERSION:
+                if state["destination"]["provider"] == "notion":
+                    navigation = {**finding_mappings, **state.get("navigation", {})}
+                    mapping = navigation.get(link["target"], {})
+                    validate_notion_link(state, mapping)
+                    if mapping["url"] not in raw_content:
+                        raise ValueError("published navigation link is missing")
+                elif f'ac:anchor="{link["target"]}"' not in content:
+                    raise ValueError("published finding/evidence navigation is missing")
     for asset in assets:
         source = state["uploads"][asset["file"]]["source"]
         if state["destination"]["provider"] == "notion":
@@ -314,6 +229,9 @@ def verify(root, content, downloaded_package, package_receipt, finding_mappings)
         or package_receipt["reference"] not in raw_content
     ):
         raise ValueError("published content does not retain the stable audit package reference")
+    if (state["destination"]["provider"] == "confluence"
+            and (not package_receipt.get("filename") or package_receipt["filename"] not in raw_content)):
+        raise ValueError("published content is missing its downloadable audit package link")
     if not expected or audit.digest(Path(downloaded_package).read_bytes()) != expected:
         raise ValueError("downloaded audit package failed checksum verification")
     # Verify the actual downloaded bundle, not only the caller's success flag.
@@ -357,6 +275,9 @@ def main(argv=None):
     p = commands.add_parser("anchors")
     p.add_argument("run", type=Path)
     p.add_argument("--file", type=Path, required=True)
+    p = commands.add_parser("navigation")
+    p.add_argument("run", type=Path)
+    p.add_argument("--file", type=Path, required=True)
     p = commands.add_parser("link-source")
     p.add_argument("run", type=Path)
     p.add_argument("--receipt", type=Path, required=True)
@@ -372,6 +293,8 @@ def main(argv=None):
             result = record_upload(args.run, args.file, args.source, args.download)
         elif args.command == "anchors":
             result = record_anchors(args.run, audit.read(args.file))
+        elif args.command == "navigation":
+            result = record_navigation(args.run, audit.read(args.file))
         elif args.command == "link-source":
             result = link_source(args.run, audit.read(args.receipt))
         else:

@@ -216,6 +216,10 @@ def archive(root, output):
         publication = json.loads(content["publication.json"])
         for key in ("package", "verified_at", "status"):
             publication.pop(key, None)
+        if publication.get("layout_version") == 2:
+            # The raw body includes the package's own content-addressed filename.
+            # Its canonical digest omits that link, keeping archive retries stable.
+            publication.pop("body_sha256", None)
         content["publication.json"] = json.dumps(publication, sort_keys=True, ensure_ascii=False).encode()
     inventory = {name: digest(data) for name, data in content.items()}
     output.parent.mkdir(parents=True, exist_ok=True)

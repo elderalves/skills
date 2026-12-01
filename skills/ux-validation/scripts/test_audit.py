@@ -197,7 +197,7 @@ class AuditBehavior(unittest.TestCase):
         publication.record_page(self.root, "p1", "https://notion.so/p1")
         package = Path(self.temp.name) / "audit.zip"
         receipt = audit.archive(self.root, package)
-        mappings = {self.record["report"]["findings"][0]["id"]: "block1"}
+        mappings = {self.record["report"]["findings"][0]["id"]: {"url": "https://notion.so/p1#finding1"}}
         content = publication.markdown(plan["sections"])
         with self.assertRaisesRegex(ValueError, "missing evidence"):
             publication.verify(self.root, content, package, receipt, mappings)
@@ -206,7 +206,9 @@ class AuditBehavior(unittest.TestCase):
             publication.record_upload(self.root, asset["file"], f'<image source="{reference}" />',
                                       (self.root / asset["file"]).read_bytes())
         state = audit.read(self.root / "publication.json")
-        content = publication.markdown(plan["sections"], state["uploads"])
+        navigation = {**mappings, "step-001": {"url": "https://notion.so/p1#step1"}}
+        publication.record_navigation(self.root, navigation)
+        content = publication.markdown(plan["sections"], state["uploads"], navigation)
         receipt.update(provider="notion", page_id="p1", reference="notion-file-block://page/package")
         content += '\n<file source="notion-file-block://page/package" />'
         self.assertEqual(publication.verify(self.root, content, package, receipt, mappings)["status"], "complete")
