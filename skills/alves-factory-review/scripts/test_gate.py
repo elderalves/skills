@@ -115,6 +115,25 @@ CASES = [
      0, [], "escalate", "invalid-reviews"),
     ("boolean score", council(95, 95)[:2] + [review(95, "testing-risk", scores={"risk": True})],
      0, [], "escalate", "invalid-reviews"),
+    # Delta rounds (revision 1 and later): new Issues carry a scope; untouched ones never block
+    ("delta: approve over a major untouched Issue implements",
+     council(95, 95)[:2] + [review(95, "testing-risk", issues=[{**MAJOR, "scope": "untouched"}])],
+     1, [], "implement", "meets-bar"),
+    ("delta: a major delta Issue still revises",
+     council(95, 95)[:2] + [review(95, "testing-risk", "revise", issues=[{**MAJOR, "scope": "delta"}])],
+     1, [], "revise", "below-bar"),
+    ("delta: revise over only untouched Issues is invalid",
+     council(95, 95)[:2] + [review(95, "testing-risk", "revise", issues=[{**MAJOR, "scope": "untouched"}])],
+     1, [], "escalate", "invalid-reviews"),
+    ("delta: an Issue without a scope is invalid",
+     council(95, 95)[:2] + [review(95, "testing-risk", "revise")],
+     1, [], "escalate", "invalid-reviews"),
+    ("delta: a Blocker still escalates",
+     council(95, 95)[:2] + [review(95, "testing-risk", "escalate")],
+     1, [], "escalate", "blockers"),
+    ("round 0: an untouched scope is invalid",
+     council(95, 95)[:2] + [review(95, "testing-risk", issues=[{**MAJOR, "minor": True, "scope": "untouched"}])],
+     0, [], "escalate", "invalid-reviews"),
 ]
 
 
@@ -283,6 +302,19 @@ class Cli(unittest.TestCase):
         code, out, _ = self.run_gate("--check")
         self.assertEqual(code, 1)
         self.assertIn("revise needs", out)
+
+    def test_check_mode_applies_delta_rules_with_revision(self):
+        self.write_reviews(council(95, 95)[:2] + [review(95, "testing-risk", "revise")])
+        self.assertEqual(self.run_gate("--check")[:2], (0, "ok"))
+        code, out, _ = self.run_gate("--check", "--revision", "1")
+        self.assertEqual(code, 1)
+        self.assertIn("scope", out)
+
+    def test_record_marks_delta_rounds(self):
+        self.write_reviews(council(95, 95, 95))
+        self.run_gate("--revision", "1")
+        record = json.loads((self.tmp / "decision.json").read_text(encoding="utf-8"))
+        self.assertTrue(record["delta_round"])
 
     def test_decision_mode_requires_revision_and_council(self):
         self.write_reviews(council(95, 95, 95))

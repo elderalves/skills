@@ -9,7 +9,7 @@ Run one **Council round** on the Plan in a factory work dir and return its **Gat
 ## Inputs
 
 - `<work-dir>`: the run's work dir (`~/.alves-factory/runs/<upstream-ref>/`, outside the project repo), holding `ticket.md` (the Upstream ticket), `PLAN.md` and `ASSUMPTIONS.md`. The current directory is the project repo the Plan targets.
-- `--revision <N>`: `0` for the first Plan, `1` after the first Revise, and so on. Round `N` lives in `<work-dir>/round-<N>/`.
+- `--revision <N>`: this run's round: `0` for its first, `1` after its first Revise, and so on. Round `N` lives in `<work-dir>/round-<N>/`. Every round above `0` is a **Delta round** ([ADR 0018](../../docs/factory/adr/0018-rounds-after-a-revise-are-delta-rounds.md)); the Plan's own frontmatter `revision` may be higher, when a later run reused it.
 - `--policy <file>`: policy overrides to pass to the gate, in order (the caller supplies `~/.alves-factory/policy.json` and any project override).
 - `--council <file>`: the review targets resolved by the caller from [project config](../alves-factory-run/references/config.md#council-targets). If omitted, use [default-council.json](assets/default-council.json).
 
@@ -26,7 +26,7 @@ The Plan's declared Risk flags are the `risk_flags` list in `PLAN.md`'s YAML fro
 
 **Audit boundary.** Before claiming, posting, changing state, filing upstream or promoting, read a supplied Factory ticket with `python ~/.agents/skills/alves-factory-run/scripts/linear.py get-work <ticket>`. An Audit ticket is not implementation work: stop with no writes and direct its requested review to `ux-validation`. This check also applies to direct invocation and owner promotion.
 
-1. **Prepare the round.** Confirm `ticket.md` and `PLAN.md` exist in `<work-dir>`; if either is missing, stop and report `blocked` with the missing path. Create `<work-dir>/round-<N>/reviews/`. When `N > 0`, the previous round's `round-<N-1>/decision.json` holds the Issues the Plan was revised against.
+1. **Prepare the round.** Confirm `ticket.md` and `PLAN.md` exist in `<work-dir>`; if either is missing, stop and report `blocked` with the missing path. Create `<work-dir>/round-<N>/reviews/` and copy `PLAN.md` to `round-<N>/PLAN.md`, the revision this round reviews. When `N > 0`, the previous round's `round-<N-1>/decision.json` holds the Issues the Plan was revised against: write `diff -u round-<N-1>/PLAN.md PLAN.md > round-<N>/plan.diff` (an empty diff means the Revise only rebutted).
 
 2. **Seat the Council.** Read `--council` or the bundled default. Each lens's **seat** is its `target`: a T3 connection (`providerInstanceId`), an exact `model` and optional `options`. The lens mandates are:
 
@@ -36,13 +36,13 @@ The Plan's declared Risk flags are the `risk_flags` list in `PLAN.md`'s YAML fro
    | `architecture` | [reviewers/architecture.md](reviewers/architecture.md) |
    | `testing-risk` | [reviewers/testing-risk.md](reviewers/testing-risk.md) |
 
-   In T3 Code, validate the seats with `orchestrator_capabilities` before dispatch and start each reviewer with `delegate_task`; elsewhere, use the harness's subagent tools. Dispatch each seat exactly as given, full model ID included (the `opencode-go/` prefix selects [Go billing](../alves-factory-run/references/config.md#council-targets)); never substitute a similarly named model. When `options` is omitted, choose high reasoning with the model's own option ID from the catalog (`reasoningEffort`, `effort`, `variant`, ...); `options: {}` uses provider defaults. Write the seats, with the options actually sent, to `round-<N>/council.json` before dispatch. Pass each reviewer its seat's `providerInstanceId` and `model`, which its JSON records.
+   In T3 Code, validate the seats with `orchestrator_capabilities` before dispatch and start each reviewer with `delegate_task`; elsewhere, use the harness's subagent tools. Dispatch each seat exactly as given, full model ID included (the `opencode-go/` prefix selects [Go billing](../alves-factory-run/references/config.md#council-targets)); never substitute a similarly named model. When `options` is omitted, choose high reasoning with the model's own option ID from the catalog (`reasoningEffort`, `effort`, `variant`, ...); `options: {}` uses provider defaults. In a Delta round, send the seat's `delta_options` when it has them; otherwise send its `options` with that reasoning option set to `medium` (added when `options` is omitted). Write the seats, with the options actually sent, to `round-<N>/council.json` before dispatch. Pass each reviewer its seat's `providerInstanceId` and `model`, which its JSON records.
 
    When a seat is disabled, missing, has an unsupported option or fails authentication, report the exact problem and stop as `blocked`. Only the owner changes a seat, by instruction or in configuration. The gate escalates any review not written by its lens's seat (`council-mismatch`), and checks the policy's optional `min_models` floor; one model on several lenses is allowed unless that floor says otherwise.
 
-3. **Dispatch all three in parallel.** Each reviewer's prompt is, in order: [references/reviewer-brief.md](references/reviewer-brief.md), its mandate file, then the absolute paths of the work dir, the repo, its output file `round-<N>/reviews/<lens>.json`, and (when `N > 0`) the previous `decision.json`. Wait for all three to finish.
+3. **Dispatch all three in parallel.** Each reviewer's prompt is, in order: [references/reviewer-brief.md](references/reviewer-brief.md), its mandate file, then the absolute paths of the work dir, the repo, its output file `round-<N>/reviews/<lens>.json`, and (when `N > 0`) the previous `decision.json` and `round-<N>/plan.diff`. Wait for all three to finish.
 
-4. **Check each review** with `python <skill-dir>/scripts/gate.py <work-dir>/round-<N>/reviews --check`, which validates every file against [references/review-schema.md](references/review-schema.md) (including that each verdict matches its Issues and Blockers) and prints `ok` or one problem per line. Re-dispatch a reviewer once, with its problems quoted, when its file is missing or has problems. A reviewer that fails twice keeps no file; record why for the summary.
+4. **Check each review** with `python <skill-dir>/scripts/gate.py <work-dir>/round-<N>/reviews --check --revision <N>`, which validates every file against [references/review-schema.md](references/review-schema.md) (including that each verdict matches its Issues and Blockers) and prints `ok` or one problem per line. Re-dispatch a reviewer once, with its problems quoted, when its file is missing or has problems. A reviewer that fails twice keeps no file; record why for the summary.
 
 5. **Apply the gate.**
 

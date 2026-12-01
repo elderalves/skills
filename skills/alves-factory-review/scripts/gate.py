@@ -134,8 +134,14 @@ def load_reviews(reviews_dir):
     return reviews, problems
 
 
-def validate_review(review, weights):
-    """Return a list of problems with one Plan review."""
+SCOPES = {"delta", "untouched"}
+
+
+def validate_review(review, weights, delta=False):
+    """Return a list of problems with one Plan review.
+
+    In a Delta round (`delta`) every Issue names its scope, and an `untouched` Issue,
+    found in text the Revise did not change, never counts toward the verdict."""
     if not isinstance(review, dict):
         return ["review is not a JSON object"]
     name = review.get("reviewer", "?")
@@ -162,7 +168,13 @@ def validate_review(review, weights):
     if any(not isinstance(i, dict) or not isinstance(i.get("minor", False), bool) for i in issues):
         problems.append(f"{name}: each issue must be an object whose minor field, when present, is true or false")
         return problems
-    major = [i for i in issues if not i.get("minor", False)]
+    if delta and any(i.get("scope") not in SCOPES for i in issues):
+        problems.append(f"{name}: in a Delta round each issue needs a scope of delta or untouched")
+        return problems
+    if not delta and any(i.get("scope") == "untouched" for i in issues):
+        problems.append(f"{name}: an untouched scope exists only in Delta rounds")
+        return problems
+    major = [i for i in issues if not i.get("minor", False) and i.get("scope") != "untouched"]
     verdict = review["verdict"]
     if verdict == "approve" and (major or blockers):
         problems.append(f"{name}: approve allows only minor issues and no blockers")
@@ -199,9 +211,10 @@ def council_mismatches(reviews, council):
 def evaluate(reviews, revision, plan_risk_flags, policy, council, load_problems=()):
     """Apply the gate rules in order and return the decision record."""
     weights = policy["weights"]
+    delta = revision > 0
     problems = list(load_problems)
     for review in reviews:
-        problems.extend(validate_review(review, weights))
+        problems.extend(validate_review(review, weights, delta))
 
     valid = not problems
     summaries = []
@@ -238,6 +251,7 @@ def evaluate(reviews, revision, plan_risk_flags, policy, council, load_problems=
             "rule": rule,
             "reasons": reasons,
             "revision": revision,
+            "delta_round": delta,
             "plan_score": average,
             "lowest": lowest,
             "spread": spread,
@@ -302,7 +316,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Apply the factory policy to one Council round.")
     parser.add_argument("reviews_dir", type=Path)
     parser.add_argument("--revision", type=int,
-                        help="0 for the first Plan, 1 after the first Revise, and so on")
+                        help="this run's round: 0 for its first, 1 after its first Revise, and so on; "
+                             "every round above 0 is a Delta round")
     parser.add_argument("--risk-flag", action="append", default=[], dest="risk_flags",
                         help="a Risk flag the Plan declares; repeat for several")
     parser.add_argument("--policy", action="append", default=[],
@@ -320,7 +335,7 @@ def main(argv=None):
         weights = load_policy(args.policy)["weights"]
         reviews, problems = load_reviews(args.reviews_dir)
         for review in reviews:
-            problems.extend(validate_review(review, weights))
+            problems.extend(validate_review(review, weights, (args.revision or 0) > 0))
         print("\n".join(problems) or "ok")
         return 1 if problems else 0
 

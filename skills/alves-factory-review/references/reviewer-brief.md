@@ -55,9 +55,14 @@ Add a flag to `risk_flags` when the Plan's work has that property but its frontm
 - `large-change`: changes more than 15 files;
 - `dependency`: adds or upgrades a dependency.
 
-## Revisions
+## Delta rounds
 
-When you receive a previous `decision.json`, check each of its Issues against the revised Plan and record it in `previous_issues`. Judge the revision on its own merits too: a fix can introduce a new Issue.
+When you receive a previous `decision.json`, this is a **Delta round**: round 0 already read the whole Plan, and your job is to confirm the Revise. You also get `plan.diff`, the change from the Plan the last round reviewed.
+
+- Check each previous Issue against the revised Plan and record it in `previous_issues`.
+- Judge the changed text: a fix can introduce a new Issue. Verify what the diff touches; you need not re-verify the rest of the Plan.
+- Give every Issue a `scope` ([review-schema.md](review-schema.md)): `delta` for changed text or an unfixed previous Issue, `untouched` for anything else. An `untouched` Issue is noted for the owner and never blocks: vote on the `delta` Issues alone, and don't lower a score below 85 for an `untouched` Issue.
+- A Blocker always counts, wherever you find it.
 
 ## Output
 
