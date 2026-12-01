@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factory Status Prototype</title>
+<!--
+  PROTOTYPE, throwaway. Question: is a run ledger + status page worth building for the alves factory?
+  Three structurally different status pages over the same backfilled ledger, switchable with ?variant=A|B|C
+  (bottom bar, or the arrow keys). Regenerate with: python backfill_prototype.py
+-->
+<style>
+:root {
+  --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e4e3de; --accent: #3a5bd9;
+  --s-planning: #4f7bd9; --s-review: #8a63d2; --s-human: #d99a2b; --s-blocked: #d2553f; --s-build: #2a9d8f;
+  --s-inreview: #5560c9; --s-done: #3f9a57; --s-backlog: #a9a8a1;
+  --warn-bg: #fff4e0; --bad-bg: #fde9e5; --ok-bg: #e6f4ea;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9b9a93; --line: #33332f; --accent: #7d97f0;
+  --s-planning: #6f93e6; --s-review: #a585e3; --s-human: #e3aa45; --s-blocked: #e2725e; --s-build: #45b5a7;
+  --s-inreview: #7a83db; --s-done: #5bb673; --s-backlog: #6c6b66;
+  --warn-bg: #3a2f18; --bad-bg: #3b221d; --ok-bg: #1d3224;
+}}
+:root[data-theme="dark"] {
+  --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9b9a93; --line: #33332f; --accent: #7d97f0;
+  --s-planning: #6f93e6; --s-review: #a585e3; --s-human: #e3aa45; --s-blocked: #e2725e; --s-build: #45b5a7;
+  --s-inreview: #7a83db; --s-done: #5bb673; --s-backlog: #6c6b66;
+  --warn-bg: #3a2f18; --bad-bg: #3b221d; --ok-bg: #1d3224;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 24px 16px 96px; }
+h1 { font-size: 20px; margin: 0 0 2px; } h2 { font-size: 15px; margin: 0 0 10px; }
+.sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+.muted { color: var(--muted); } .small { font-size: 12px; } .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; color: #fff; white-space: nowrap; }
+.tag { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px; border: 1px solid var(--line); color: var(--muted); margin-right: 4px; }
+table { border-collapse: collapse; width: 100%; } th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; color: var(--muted); font-weight: 600; }
+.scroll { overflow-x: auto; }
+.gaps { background: var(--warn-bg); border-color: transparent; }
+.gaps li { margin: 2px 0; }
+
+/* A: needs you */
+.a-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+@media (max-width: 820px) { .a-grid { grid-template-columns: 1fr; } }
+.ask { border-left: 4px solid var(--s-human); padding: 10px 12px; margin-bottom: 10px; border-radius: 6px; background: var(--bg); }
+.ask.blocked { border-color: var(--s-blocked); } .ask.review { border-color: var(--s-inreview); } .ask.dropped { border-color: var(--s-blocked); }
+.ask .verb { font-weight: 650; } .ask ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+.flow { display: flex; gap: 6px; flex-wrap: wrap; } .flow .col { flex: 1 1 90px; text-align: center; padding: 8px 4px; border-radius: 8px; background: var(--bg); }
+.flow .n { font-size: 22px; font-weight: 700; } .flow .l { font-size: 11px; color: var(--muted); }
+.feed div { padding: 5px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
+.feed .t { color: var(--muted); font-size: 11px; display: block; }
+.run { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+
+/* B: timeline */
+.legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+svg text { fill: var(--muted); font: 11px system-ui, sans-serif; }
+svg .lane-label { fill: var(--ink); font-weight: 600; }
+.detail { min-height: 60px; }
+
+/* C: scorecard */
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.kpi .v { font-size: 26px; font-weight: 700; } .kpi .k { font-size: 12px; color: var(--muted); } .kpi .h { font-size: 12px; margin-top: 4px; }
+.kpi.missing .v { color: var(--muted); }
+.c-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; } @media (max-width: 820px) { .c-grid { grid-template-columns: 1fr; } }
+.bar { display: flex; height: 14px; border-radius: 3px; overflow: hidden; background: var(--bg); }
+.bar span { display: block; height: 100%; }
+.hbar { height: 10px; background: var(--accent); border-radius: 3px; }
+.score { font-variant-numeric: tabular-nums; }
+
+/* switcher (prototype chrome, not part of the design) */
+#switcher { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px;
+  background: #111; color: #fff; border-radius: 999px; padding: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 10; font-size: 13px; }
+#switcher button { background: #333; color: #fff; border: 0; border-radius: 999px; width: 30px; height: 30px; cursor: pointer; font-size: 15px; }
+#switcher button:hover { background: #555; } #switcher span { padding: 0 12px; white-space: nowrap; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<div id="switcher"><button id="prev" aria-label="Previous variant">←</button><span id="vlabel"></span><button id="next" aria-label="Next variant">→</button></div>
+
+<script id="ledger" type="application/json">/*__LEDGER__*/null</script>
+<script>
+// ---------- pure derivations over the ledger (the part worth keeping) ----------
+const DATA = JSON.parse(document.getElementById('ledger').textContent);
+const NOW = new Date(DATA.generated_at).getTime();
+const T = s => new Date(s).getTime();
+const H = 3600e3;
+const STAGE = {
+  'Backlog': 'backlog', 'Ready': 'backlog', 'Planning': 'planning', 'Plan Review': 'review', 'Needs Human': 'human',
+  'Blocked': 'blocked', 'Plan Approved': 'build', 'In Progress': 'build', 'In Review': 'inreview', 'Team Review': 'inreview', 'Done': 'done'
+};
+const STAGE_LABEL = { planning: 'Planning', review: 'Council', human: 'Needs you', blocked: 'Blocked', build: 'Implementing', inreview: 'PR open', done: 'Done', backlog: 'Backlog' };
+const color = st => `var(--s-${st})`;
+
+function eventsFor(ticket) { return DATA.events.filter(e => e.ticket === ticket); }
+function segments(t) {
+  const st = eventsFor(t.ticket).filter(e => e.kind === 'status');
+  if (!st.length) return [];
+  const segs = [];
+  let start = T(st[0].ts), cur = st[0].from || st[0].to;
+  if (st[0].from) segs.push({ status: st[0].from, start: T(t.created_at) < start ? Math.max(T(t.created_at), start - 15 * 60e3) : start, end: start });
+  for (let i = 0; i < st.length; i++) {
+    const end = i + 1 < st.length ? T(st[i + 1].ts) : NOW;
+    segs.push({ status: st[i].to, start: T(st[i].ts), end });
+  }
+  return segs.filter(s => s.end > s.start || s === segs[segs.length - 1]);
+}
+function timeIn(t) {
+  const out = {};
+  for (const s of segments(t)) { const g = STAGE[s.status] || 'backlog'; out[g] = (out[g] || 0) + (s.end - s.start); }
+  return out;
+}
+function latest(t, kind) { const e = eventsFor(t.ticket).filter(e => e.kind === kind); return e[e.length - 1]; }
+function prOf(t) { const e = eventsFor(t.ticket).filter(e => e.pr); return e.length ? e[e.length - 1].pr : null; }
+function firstTo(t, status) {
+  const st = eventsFor(t.ticket).filter(e => e.kind === 'status');
+  if (status === 'Planning' && st.length && ['Planning', 'Plan Review'].includes(st[0].from)) return T(st[0].ts) - 5 * 60e3; // run began before the first recorded move
+  const e = st.find(e => e.to === status); return e && T(e.ts);
+}
+function sinceStatus(t) { const st = eventsFor(t.ticket).filter(e => e.kind === 'status'); return st.length ? NOW - T(st[st.length - 1].ts) : NOW - T(t.created_at); }
+function gates(t) { return eventsFor(t.ticket).filter(e => e.kind === 'gate'); }
+function factoryTickets() { return DATA.tickets.filter(t => eventsFor(t.ticket).some(e => e.kind === 'status' && ['Planning', 'Plan Review'].includes(e.from || e.to))); }
+function reasonKind(r) {
+  if (/pr_ready: draft/.test(r)) return 'Project policy: PRs open as draft';
+  if (/screenshot missing/.test(r)) return 'Evidence screenshot missing';
+  if (/fails on the branch, as it did on the base/.test(r)) return 'Base branch already red';
+  if (/CI check .* pending/.test(r)) return 'CI still pending';
+  if (/diff review is incomplete/.test(r)) return 'Diff review incomplete';
+  if (/process deviation/.test(r)) return 'Process deviation';
+  return 'Other';
+}
+function median(xs) { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+function asks() {
+  const out = [];
+  for (const t of DATA.tickets) {
+    const age = sinceStatus(t), note = latest(t, 'note');
+    if (t.status === 'Needs Human') out.push({ cls: 'human', t, verb: 'Answer the Council', why: note && note.heading, age, next: 'Reply on the ticket, then move it to Ready (re-plan) or Plan Approved.' });
+    else if (t.status === 'Blocked') out.push({ cls: 'blocked', t, verb: 'Unblock', why: note && note.heading, age, next: 'Fix the cause, then move it back by hand.' });
+    else if (t.status === 'In Review') {
+      const r = latest(t, 'ready');
+      const reasons = r ? r.reasons.filter(x => !/pr_ready: draft/.test(x)) : [];
+      out.push({ cls: 'review', t, verb: `Review draft PR #${prOf(t) ?? '?'}`, why: r ? (r.ready ? 'Ready check passed' : `Ready check: ${reasons.length ? reasons.length + ' issue(s) besides draft policy' : 'only the draft policy held it'}`) : 'No ready check on record', reasons, age, next: 'Promote with Team Review, or leave feedback.' });
+    }
+  }
+  const ticketRefs = new Set(DATA.tickets.map(t => t.ref));
+  for (const e of DATA.events.filter(e => e.kind === 'triage' && /work/.test(e.decision) && !ticketRefs.has(e.ref)))
+    out.push({ cls: 'dropped', t: { ref: e.ref, ticket: '—', title: 'Triage said work, but no Factory ticket exists', url: null, project: '' }, verb: 'Dropped trigger', why: 'Triage decided work at ' + fmt(T(e.ts)), age: NOW - T(e.ts), next: 'The sweep should restart it.' });
+  const order = { human: 0, blocked: 1, dropped: 2, review: 3 };
+  return out.sort((a, b) => order[a.cls] - order[b.cls] || b.age - a.age);
+}
+
+// ---------- formatting ----------
+function dur(ms) { if (ms == null) return '—'; const m = Math.round(ms / 60e3); if (m < 60) return m + 'm'; const h = m / 60; if (h < 48) return (h < 10 ? h.toFixed(1) : Math.round(h)) + 'h'; return (h / 24).toFixed(1) + 'd'; }
+function fmt(ms) { return new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function pill(status) { const st = STAGE[status] || 'backlog'; return `<span class="pill" style="background:${color(st)}">${esc(status)}</span>`; }
+function tlink(t) { return t.url ? `<a href="${esc(t.url)}" target="_blank">${esc(t.ticket)}</a>` : esc(t.ticket); }
+const header = (name, line) => `<h1>Alves factory · ${name}</h1><div class="sub">${line} · ledger generated ${fmt(NOW)} · ${DATA.events.length} events · <b>prototype</b></div>`;
+const GAPS = `<div class="panel gaps small"><b>What the backfill could not see</b><ul>
+  <li><b>Cost and tokens:</b> not recorded anywhere today (T3 threads don't report them to the factory).</li>
+  <li><b>Who moved a status:</b> the query did not fetch the actor, so "your touches" counts your comments plus moves out of Needs Human or Blocked.</li>
+  <li><b>Earlier planning cycles:</b> scores exist only for each ticket's latest cycle, because a re-plan wipes <span class="mono">~/.factory/runs/&lt;ref&gt;</span>. Earlier rounds appear as comment headings only.</li>
+  <li><b>PR state:</b> taken from the sweep's "merged" comment, not from GitHub.</li>
+  <li><b>Triage:</b> the decision was read from <span class="mono">triage.md</span>, whose format differs between runs.</li></ul></div>`;
+
+// ---------- Variant A: Needs you (control room) ----------
+function VariantA() {
+  const a = asks();
+  const ft = factoryTickets();
+  const counts = {}; for (const t of DATA.tickets) { const g = STAGE[t.status] || 'backlog'; counts[g] = (counts[g] || 0) + 1; }
+  const running = DATA.tickets.filter(t => ['Planning', 'Plan Review', 'Plan Approved', 'In Progress'].includes(t.status));
+  const feed = DATA.events.filter(e => ['note', 'owner', 'merged'].includes(e.kind) && e.ticket && factoryTickets().some(t => t.ticket === e.ticket)).slice(-14).reverse();
+  return header('Needs you', 'What is waiting on you, what is running, and what just happened') + `
+  <div class="a-grid"><div>
+    <div class="panel"><h2>Waiting on you (${a.length})</h2>
+      ${a.map(x => `<div class="ask ${x.cls}"><div><span class="verb">${esc(x.verb)}</span> · ${tlink(x.t)} <span class="muted">${esc(x.t.ref)}</span> · <span class="muted small">${dur(x.age)} in this state</span></div>
+        <div>${esc(x.t.title)}</div>
+        <div class="small muted">${esc(x.why || '')}</div>
+        ${x.reasons && x.reasons.length ? `<ul>${x.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
+        <div class="small" style="margin-top:4px">→ ${esc(x.next)}</div></div>`).join('') || '<div class="muted">Nothing. The factory is not waiting on you.</div>'}
+    </div>
+    <div class="panel"><h2>Pipeline right now</h2><div class="flow">
+      ${['backlog', 'planning', 'review', 'human', 'blocked', 'build', 'inreview', 'done'].map(g => `<div class="col" style="box-shadow: inset 0 3px 0 ${color(g)}"><div class="n">${counts[g] || 0}</div><div class="l">${STAGE_LABEL[g]}</div></div>`).join('')}
+    </div><div class="small muted" style="margin-top:8px">${ft.length} tickets have entered the factory; ${DATA.tickets.length - ft.length} are in Backlog and have never run.</div></div>
+  </div><div>
+    <div class="panel"><h2>Running (${running.length})</h2>
+      ${running.map(t => `<div class="run"><span>${tlink(t)} ${pill(t.status)}</span><span class="muted small">${dur(sinceStatus(t))}${sinceStatus(t) > (STAGE[t.status] === 'build' ? 6 : 3) * H ? ' · <b style="color:var(--s-blocked)">stale</b>' : ''}</span></div>`).join('') || '<div class="muted small">No run in flight. Planning, Council and implementation are all idle.</div>'}
+    </div>
+    <div class="panel feed"><h2>Recent activity</h2>
+      ${feed.map(e => `<div><span class="t">${fmt(T(e.ts))} · ${esc(e.ticket)} · ${e.kind === 'owner' ? 'you' : 'factory'}</span>${esc(e.heading)}${e.pr ? ` <span class="tag">PR #${e.pr}</span>` : ''}</div>`).join('')}
+    </div>
+  </div></div>` + GAPS;
+}
+
+// ---------- Variant B: Timeline (swimlanes) ----------
+function VariantB() {
+  const ft = factoryTickets().sort((a, b) => (firstTo(a, 'Planning') || 0) - (firstTo(b, 'Planning') || 0));
+  const lanes = ft.map(t => ({ t, segs: segments(t) }));
+  const t0 = Math.min(...lanes.flatMap(l => l.segs.map(s => s.start))) - 30 * 60e3, t1 = NOW + 30 * 60e3;
+  const W = 1120, LX = 150, laneH = 46, top = 26, Hh = top + lanes.length * laneH + 10;
+  const x = ms => LX + (ms - t0) / (t1 - t0) * (W - LX - 10);
+  let ticks = ''; const step = (t1 - t0) > 36 * H ? 6 * H : 3 * H;
+  for (let k = Math.ceil(t0 / step) * step; k < t1; k += step)
+    ticks += `<line x1="${x(k)}" x2="${x(k)}" y1="${top - 6}" y2="${Hh}" stroke="var(--line)"/><text x="${x(k) + 3}" y="${top - 10}">${new Date(k).toLocaleString(undefined, { weekday: 'short', hour: '2-digit' })}</text>`;
+  const body = lanes.map(({ t, segs }, i) => {
+    const y = top + i * laneH, ev = eventsFor(t.ticket);
+    const rects = segs.map(s => { const st = STAGE[s.status] || 'backlog'; return `<rect x="${x(s.start)}" y="${y + 10}" width="${Math.max(1.5, x(s.end) - x(s.start))}" height="16" rx="2" fill="${color(st)}" opacity="${st === 'inreview' || st === 'done' ? .55 : .95}"><title>${esc(s.status)} · ${dur(s.end - s.start)} · ${fmt(s.start)}</title></rect>`; }).join('');
+    const marks = ev.map(e => {
+      const cx = x(T(e.ts));
+      if (e.kind === 'gate') return `<g class="mk" data-e='${esc(JSON.stringify(e))}' style="cursor:pointer"><path d="M${cx} ${y + 4} l5 5 l-5 5 l-5 -5z" fill="${e.decision === 'implement' ? 'var(--s-done)' : e.decision === 'escalate' ? 'var(--s-human)' : 'var(--ink)'}"/>${e === gates(t).slice(-1)[0] ? `<text x="${cx > W - 160 ? cx - 8 : cx + 8}" y="${y + 40}" text-anchor="${cx > W - 160 ? 'end' : 'start'}">${gates(t).map(g => g.plan_score).join(' → ')}</text>` : ''}<title>Council round ${e.revision}: ${e.decision} (${e.plan_score})</title></g>`;
+      if (e.kind === 'note' && /^Blocked/.test(e.heading)) return `<text x="${cx - 3}" y="${y + 7}" style="fill:var(--s-blocked);font-weight:700">!<title>${esc(e.heading)}</title></text>`;
+      if (e.kind === 'owner') return `<circle cx="${cx}" cy="${y + 34}" r="3.5" fill="var(--s-human)"><title>You: ${esc(e.heading)}</title></circle>`;
+      if (e.kind === 'merged') return `<text x="${cx - 5}" y="${y + 23}" style="fill:#fff;font-weight:700">✓<title>PR #${e.pr} merged</title></text>`;
+      return '';
+    }).join('');
+    return `<text class="lane-label" x="4" y="${y + 18}">${esc(t.ticket)}</text><text x="4" y="${y + 32}">${esc(t.ref)}</text>${rects}${marks}`;
+  }).join('');
+  return header('Timeline', 'Where each ticket spent its time, and where it waited') + `
+  <div class="panel"><div class="legend">${['planning', 'review', 'human', 'blocked', 'build', 'inreview', 'done'].map(g => `<span><i style="background:${color(g)}"></i>${STAGE_LABEL[g]}</span>`).join('')}
+    <span>◆ Council round (score) · click for seats</span><span style="color:var(--s-blocked)">! Blocked reason</span><span>● your comment</span><span>✓ merged</span></div>
+    <div class="scroll"><svg width="${W}" height="${Hh}" viewBox="0 0 ${W} ${Hh}">${ticks}<line x1="${x(NOW)}" x2="${x(NOW)}" y1="${top - 6}" y2="${Hh}" stroke="var(--accent)" stroke-dasharray="3 3"/>${body}</svg></div>
+    <div class="detail small muted" id="detail">Click a ◆ to see the Council seats for that round.</div></div>
+  <div class="panel"><h2>Lane by lane</h2><div class="scroll"><table><tr><th>Ticket</th><th>Now</th><th>Planning → PR</th><th>Waiting on you / Blocked</th><th>Rounds (latest cycle)</th></tr>
+    ${lanes.map(({ t }) => { const ti = timeIn(t), p = firstTo(t, 'Planning'), r = firstTo(t, 'In Review'); return `<tr><td>${tlink(t)} <span class="muted small">${esc(t.title)}</span></td><td>${pill(t.status)}</td><td>${r ? dur(r - p) : '—'}</td><td>${dur((ti.human || 0) + (ti.blocked || 0))}</td><td class="score">${gates(t).map(g => g.plan_score).join(' → ') || '—'}</td></tr>`; }).join('')}
+  </table></div></div>` + GAPS;
+}
+function wireB() {
+  document.querySelectorAll('.mk').forEach(m => m.addEventListener('click', () => {
+    const e = JSON.parse(m.dataset.e);
+    document.getElementById('detail').innerHTML = `<b>${esc(e.ref)} · round ${e.revision}: ${esc(e.decision)}</b> (${esc(e.rule)}) · score ${e.plan_score}, lowest ${e.lowest}, spread ${e.spread} · ${e.issues} issues, ${e.blockers} blockers<br>` +
+      e.seats.map(s => `<span class="tag">${esc(s.reviewer)}</span>${esc(s.model)} → ${esc(s.verdict)} ${s.score}`).join(' · ');
+  }));
+}
+
+// ---------- Variant C: Scorecard ----------
+function VariantC() {
+  const ft = factoryTickets();
+  const prs = ft.filter(t => prOf(t)), merged = ft.filter(t => eventsFor(t.ticket).some(e => e.kind === 'merged'));
+  const toPR = ft.map(t => firstTo(t, 'In Review') && firstTo(t, 'In Review') - firstTo(t, 'Planning')).filter(Boolean);
+  const toMerge = merged.map(t => { const m = eventsFor(t.ticket).find(e => e.kind === 'merged'); return T(m.merged_at || m.ts) - firstTo(t, 'In Review'); });
+  const allGates = ft.flatMap(gates), byRef = ft.map(t => gates(t).length).filter(Boolean);
+  const firstRound = ft.filter(t => gates(t).length && gates(t)[0].decision === 'implement').length;
+  const touches = DATA.events.filter(e => ft.some(t => t.ticket === e.ticket) && (e.kind === 'owner' || (e.kind === 'status' && ['Needs Human', 'Blocked'].includes(e.from)))).length;
+  const lost = ft.reduce((s, t) => { const ti = timeIn(t); return s + (ti.human || 0) + (ti.blocked || 0); }, 0);
+  const blockedCount = DATA.events.filter(e => e.kind === 'status' && e.to === 'Blocked' && ft.some(t => t.ticket === e.ticket)).length;
+  const reasons = {}; for (const t of ft) { const r = latest(t, 'ready'); if (r) for (const x of r.reasons) { const k = reasonKind(x); (reasons[k] = reasons[k] || new Set()).add(t.ref); } }
+  const rmax = Math.max(1, ...Object.values(reasons).map(s => s.size));
+  const blockedWhy = DATA.events.filter(e => e.kind === 'note' && /^Blocked/.test(e.heading));
+  const kpi = (v, k, h, missing) => `<div class="kpi${missing ? ' missing' : ''}"><div class="v">${v}</div><div class="k">${k}</div>${h ? `<div class="h muted">${h}</div>` : ''}</div>`;
+  return header('Scorecard', 'How well the factory is doing, from the ledger') + `
+  <div class="kpis">
+    ${kpi(`${merged.length}/${prs.length}`, 'PRs merged / opened', `${ft.length} tickets planned`)}
+    ${kpi(dur(median(toPR)), 'Median Planning → PR', `range ${dur(Math.min(...toPR))}–${dur(Math.max(...toPR))}`)}
+    ${kpi(dur(median(toMerge)), 'Median PR → merge', 'team review time')}
+    ${kpi((byRef.reduce((a, b) => a + b, 0) / byRef.length).toFixed(1), 'Council rounds per Plan', `${firstRound}/${byRef.length} approved in round 0 (latest cycle)`)}
+    ${kpi(touches, 'Your touches', `${dur(lost)} spent waiting on you or Blocked`)}
+    ${kpi(blockedCount, 'Times Blocked', blockedWhy.length ? 'see the causes below' : '')}
+    ${kpi('—', 'Cost per merged PR', 'not recorded today', true)}
+  </div>
+  <div class="c-grid">
+    <div class="panel"><h2>Why PRs stayed draft (ready check)</h2>
+      <table>${Object.entries(reasons).sort((a, b) => b[1].size - a[1].size).map(([k, s]) => `<tr><td style="width:46%">${esc(k)}</td><td style="width:30%"><div class="hbar" style="width:${s.size / rmax * 100}%"></div></td><td class="small muted">${[...s].join(', ')}</td></tr>`).join('')}</table>
+      <div class="small muted" style="margin-top:6px">Every AgileKit PR is held by the draft policy. Leave that out and the main cause is evidence that could not be captured.</div></div>
+    <div class="panel"><h2>Where the time went</h2>
+      ${ft.map(t => { const ti = timeIn(t), tot = Object.entries(ti).filter(([g]) => g !== 'done' && g !== 'inreview').reduce((s, [, v]) => s + v, 0) || 1;
+        return `<div style="margin-bottom:8px"><div class="small">${esc(t.ticket)} <span class="muted">${esc(t.ref)} · ${dur(tot)} before the PR</span></div><div class="bar">${['planning', 'review', 'human', 'blocked', 'build'].map(g => ti[g] ? `<span title="${STAGE_LABEL[g]} ${dur(ti[g])}" style="width:${ti[g] / tot * 100}%;background:${color(g)}"></span>` : '').join('')}</div></div>`; }).join('')}
+      <div class="legend" style="margin-top:8px">${['planning', 'review', 'human', 'blocked', 'build'].map(g => `<span><i style="background:${color(g)}"></i>${STAGE_LABEL[g]}</span>`).join('')}</div></div>
+  </div>
+  <div class="panel"><h2>Council rounds and the gate</h2><div class="scroll"><table><tr><th>Ticket</th><th>Round</th><th>Decision</th><th>Rule</th><th>Score</th><th>Lowest</th><th>Spread</th><th>Issues</th><th>Seats</th></tr>
+    ${allGates.map(g => `<tr><td>${esc(g.ref)}</td><td>${g.revision}</td><td>${esc(g.decision)}</td><td class="mono">${esc(g.rule)}</td><td class="score">${g.plan_score}</td><td class="score">${g.lowest}</td><td class="score">${g.spread}</td><td>${g.issues}</td><td class="small">${g.seats.map(s => `${esc(s.reviewer)} ${s.verdict === 'approve' ? '✓' : '✗'} ${s.score}`).join(' · ')}</td></tr>`).join('')}
+  </table></div><div class="small muted" style="margin-top:6px">Bar: average ≥ 90, lowest ≥ 85, spread ≤ 10. With more rows, this table is what tells you whether the thresholds are set right.</div></div>
+  <div class="panel"><h2>Why runs got Blocked</h2>${blockedWhy.map(e => `<div class="small" style="padding:3px 0">${fmt(T(e.ts))} · <b>${esc(e.ref)}</b> · ${esc(e.heading)}</div>`).join('') || '<span class="muted">None</span>'}</div>` + GAPS;
+}
+
+// ---------- switcher ----------
+const VARIANTS = [['A', 'Needs you', VariantA], ['B', 'Timeline', VariantB], ['C', 'Scorecard', VariantC]];
+function current() { const v = new URLSearchParams(location.search).get('variant'); const i = VARIANTS.findIndex(x => x[0] === v); return i < 0 ? 0 : i; }
+function render(i) {
+  const [k, name, fn] = VARIANTS[i];
+  document.getElementById('app').innerHTML = DATA ? fn() : '<p>No ledger embedded. Run backfill_prototype.py.</p>';
+  document.getElementById('vlabel').textContent = `${k} (${name})`;
+  document.title = `Factory Status · ${name}`;
+  if (k === 'B') wireB();
+}
+function go(d) {
+  const i = idx = (idx + d + VARIANTS.length) % VARIANTS.length;
+  const u = new URL(location.href); u.searchParams.set('variant', VARIANTS[i][0]);
+  try { history.replaceState(null, '', u); } catch (e) {}
+  render(i);
+}
+let idx = current();
+document.getElementById('prev').onclick = () => go(-1);
+document.getElementById('next').onclick = () => go(1);
+addEventListener('keydown', e => { if (e.target.closest('input,textarea,[contenteditable]')) return; if (e.key === 'ArrowLeft') go(-1); if (e.key === 'ArrowRight') go(1); });
+render(idx);
+</script>
+</body>
+</html>
