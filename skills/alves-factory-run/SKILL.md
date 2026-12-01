@@ -61,14 +61,16 @@ Run one **planning run**: from an Upstream ticket to a Gate decision, with no hu
 
 For a Factory ticket carrying `UX-CANDIDATE` provenance, export its private source before planning: `python ~/.agents/skills/ux-validation/scripts/factory_ux.py source --ticket <Factory-ticket> --out <work-dir>/ux-source.json`. Public Upstream text excludes Factory notes; this manifest is how the planner receives the Audit ticket, selected findings and recovery receipt. An incomplete source stops planning for recovery.
 
-4. **Plan.** Dispatch the `plan` seat from `planner.json` (see **Dispatching a Planner seat**) to run `alves-factory-plan <work-dir>`. Publish both files without reading them: `linear.py put-doc --title Plan --file <work-dir>/PLAN.md` and `--title Assumptions --file <work-dir>/ASSUMPTIONS.md`. When the result line says `blocked-on-owner`, go to **Escalate**. For UX-origin work, also publish `ux-acceptance-contract.json` with `linear.py put-doc --title "UX acceptance"`; the Plan must contain the same criteria and source identity.
+4. **Plan.** Dispatch the `plan` seat from `planner.json` (see **Dispatching a Planner seat**) to run `alves-factory-plan <work-dir>`. Publish both files without reading them: `linear.py put-doc --title Plan --file <work-dir>/PLAN.md` and `--title Assumptions --file <work-dir>/ASSUMPTIONS.md`. When the result line says `blocked-on-owner`, go to **Escalate**.
+
+   **Accepted flags** are the Factory ticket's `accept:<flag>` labels, from `linear.py get-work` (none in a dry run of a new ticket). **Check the declared flags** after every Plan and every Revise: `python ~/.agents/skills/alves-factory-review/scripts/gate.py --declared --risk-flag <id> ... --accept-flag <id> ... [--policy <file> ...]`, one `--risk-flag` per entry in the result line's `risk_flags`. When its `escalate` list is not empty, no Council round can pass the Plan: post the **declared-flag escalation** comment per [linear-record.md](references/linear-record.md#comments), `set-label gate:unreviewed`, set **Needs Human**, and end the run. For UX-origin work, also publish `ux-acceptance-contract.json` with `linear.py put-doc --title "UX acceptance"`; the Plan must contain the same criteria and source identity.
 
 5. **Review, gate, repeat.** Starting at revision `0`:
-   1. Set Plan Review. Invoke `alves-factory-review` with the work dir, `--revision <N>`, `--council <work-dir>/council.json`, and the policy files from [config.md](references/config.md#policy-files).
+   1. Set Plan Review. Invoke `alves-factory-review` with the work dir, `--revision <N>`, `--council <work-dir>/council.json`, one `--accept-flag` per accepted flag, and the policy files from [config.md](references/config.md#policy-files).
    2. Post the round comment from `round-<N>/summary.md` and `round-<N>/decision.json` per [linear-record.md](references/linear-record.md#comments), and `set-label gate:<decision>`.
    3. Act on the decision:
       - `implement`: set **Plan Approved**. Done.
-      - `revise`: set Planning, dispatch the `revise` seat from `planner.json` to run `alves-factory-plan <work-dir> --revise <work-dir>/round-<N>/decision.json`, publish both documents again, and repeat from 5.1 with `N + 1`. A revise whose result line says `blocked-on-owner` goes to **Escalate**.
+      - `revise`: set Planning, dispatch the `revise` seat from `planner.json` to run `alves-factory-plan <work-dir> --revise <work-dir>/round-<N>/decision.json`, publish both documents again, check the declared flags as in step 4, and repeat from 5.1 with `N + 1`. A revise whose result line says `blocked-on-owner` goes to **Escalate**.
       - `escalate`: go to **Escalate**.
       - `blocked`: go to **Blocked**.
 

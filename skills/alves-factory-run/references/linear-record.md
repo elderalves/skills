@@ -10,7 +10,8 @@ The Factory ticket on Linear is the factory's only durable record (ADR `docs/fac
 - **Reading the upstream ref back.** The owner may file a Factory ticket by hand and attach the Upstream URL, and Linear then titles the attachment itself, so derive the ref from each attachment's **URL**: `https://<site>/browse/<KEY>` gives `<KEY>`, `https://github.com/<owner>/<repo>/issues/<n>` gives `github:<owner>/<repo>#<n>`, `https://factory.invalid/pasted/<stem>` gives `pasted:<stem>`. The Upstream link is the attachment whose derived ref a `projects.json` entry matches; other attachments (designs, docs) are context. On a **Discovered ticket** (label `discovered`), only the link the factory made counts: the one whose ref the `## Filed upstream` comment names, or, mid-filing, one titled with its own ref beside a `## Filing upstream` comment ([trackers.md](trackers.md#filing-a-discovered-ticket)); a same-tracker link the owner attached is context. Don't attach a same-tracker Upstream link to a Discovered ticket for context — put it in the description: find-by-url (triage, planning) would read that ticket as the linked ticket's Factory ticket.
 - **Description:** the Upstream link and the project name, nothing else. The record lives in documents and comments.
 - **Documents:** `Plan` (the current `PLAN.md`) and `Assumptions` (the current `ASSUMPTIONS.md`), updated in place on every revision.
-- **Label:** one `gate:` label, the latest Gate decision: `gate:implement`, `gate:revise` or `gate:escalate`.
+- **Label:** one `gate:` label, the latest Gate decision: `gate:implement`, `gate:revise` or `gate:escalate`; or `gate:unreviewed` when the run escalated a Plan whose declared escalate-tier Risk flags sent it to the owner before any Council round.
+- **Accepted flags:** the owner accepts an escalate-tier Risk flag for this ticket by adding the label `accept:<flag>` (`accept:auth`). Every later run passes each one to the gate, which judges it as strict. Only the owner adds these; the factory never does.
 
 ### Discovered ticket
 
@@ -117,6 +118,20 @@ Linear renders no HTML, so the raw decision is a plain fenced block, never a `<d
 
 **To continue:** reply here, then move the ticket to **Ready** to re-plan with your answers,
 or move it to **Plan Approved** to implement the current Plan as it stands.
+```
+
+**Declared-flag escalation**: the Plan declares escalate-tier Risk flags, so no Council round ran and the Plan is unreviewed:
+
+```markdown
+[alves-factory]
+
+## Needs your decision
+
+The Plan declares <each flag, with its policy description>. No Council round has reviewed it.
+
+**To continue:** add the label `accept:<flag>` for each flag you accept, then move the ticket to **Ready**:
+the next run reviews the Plan with one Council round, judged at the strict bar.
+Moving it to **Plan Approved** is refused while it carries `gate:unreviewed`.
 ```
 
 **Blocked comment**: the step that failed, the exact error, and what would unblock it.

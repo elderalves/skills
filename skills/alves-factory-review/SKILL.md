@@ -10,6 +10,7 @@ Run one **Council round** on the Plan in a factory work dir and return its **Gat
 
 - `<work-dir>`: the run's work dir (`~/.alves-factory/runs/<upstream-ref>/`, outside the project repo), holding `ticket.md` (the Upstream ticket), `PLAN.md` and `ASSUMPTIONS.md`. The current directory is the project repo the Plan targets.
 - `--revision <N>`: this run's round: `0` for its first, `1` after its first Revise, and so on. Round `N` lives in `<work-dir>/round-<N>/`. Every round above `0` is a **Delta round** ([ADR 0018](../../docs/factory/adr/0018-rounds-after-a-revise-are-delta-rounds.md)); the Plan's own frontmatter `revision` may be higher, when a later run reused it.
+- `--accept-flag <id>`: a Risk flag the owner accepted on the Factory ticket (`accept:<id>` label); repeat for several. The gate judges it as strict.
 - `--policy <file>`: policy overrides to pass to the gate, in order (the caller supplies `~/.alves-factory/policy.json` and any project override).
 - `--council <file>`: the review targets resolved by the caller from [project config](../alves-factory-run/references/config.md#council-targets). If omitted, use [default-council.json](assets/default-council.json).
 
@@ -47,7 +48,7 @@ The Plan's declared Risk flags are the `risk_flags` list in `PLAN.md`'s YAML fro
 5. **Apply the gate.**
 
    ```sh
-   python <skill-dir>/scripts/gate.py <work-dir>/round-<N>/reviews --revision <N> --council <work-dir>/round-<N>/council.json [--risk-flag <id> ...] [--policy <file> ...]
+   python <skill-dir>/scripts/gate.py <work-dir>/round-<N>/reviews --revision <N> --council <work-dir>/round-<N>/council.json [--risk-flag <id> ...] [--accept-flag <id> ...] [--policy <file> ...]
    ```
 
    Pass one `--risk-flag` per entry in `PLAN.md`'s `risk_flags`. Resolve `<skill-dir>` to this skill's directory; use `python3` where `python` is not Python 3. The gate writes `round-<N>/decision.json` and prints the decision. Exit code `2` means the policy or arguments are unusable: stop and report `blocked` with the gate's error.

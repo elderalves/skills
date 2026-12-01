@@ -1,7 +1,16 @@
 """Apply the factory's policy to one Council round and write the Gate decision.
 
 Usage:
-    python gate.py <reviews-dir> --revision N --council FILE [--risk-flag ID ...] [--policy FILE ...] [--out FILE]
+    python gate.py <reviews-dir> --revision N --council FILE [--risk-flag ID ...] [--accept-flag ID ...]
+                   [--policy FILE ...] [--out FILE]
+    python gate.py <reviews-dir> --check [--revision N] [--policy FILE ...]
+    python gate.py --declared [--risk-flag ID ...] [--accept-flag ID ...] [--policy FILE ...]
+
+--revision is this run's round; every round above 0 is a Delta round, whose
+Issues must each carry a scope. --accept-flag names a Risk flag the owner
+accepted on the Factory ticket: it is judged as strict. --declared splits a
+Plan's declared flags by effective tier before any round, so the run can
+escalate a Plan with an escalate-tier flag without paying for a Council round.
 
 Every *.json file in <reviews-dir> is one Plan review. --council is the round's
 resolved Council: each review must come from its lens's configured connection
@@ -99,10 +108,21 @@ def check_policy(policy):
         raise PolicyError("strict-tier Risk flags need a risk criterion in policy.weights")
 
 
-def flag_tier(policy, flag):
-    """A flag's tier: a plain-string or unknown flag is escalate, the safe default."""
+def flag_tier(policy, flag, accepted=()):
+    """A flag's tier: a plain-string or unknown flag is escalate, the safe default.
+
+    A known flag the owner accepted on the Factory ticket is judged as strict."""
     spec = policy.get("risk_flags", {}).get(flag)
+    if flag in accepted and flag in policy.get("risk_flags", {}):
+        return "strict"
     return spec.get("tier", "escalate") if isinstance(spec, dict) else "escalate"
+
+
+def declared_tiers(flags, policy, accepted=()):
+    """Split a Plan's declared flags by effective tier, before any Council round."""
+    tiers = {flag: flag_tier(policy, flag, accepted) for flag in flags}
+    return {"escalate": [f for f in flags if tiers[f] == "escalate"],
+            "strict": [f for f in flags if tiers[f] == "strict"]}
 
 
 def load_council(path):
@@ -208,7 +228,7 @@ def council_mismatches(reviews, council):
     return found
 
 
-def evaluate(reviews, revision, plan_risk_flags, policy, council, load_problems=()):
+def evaluate(reviews, revision, plan_risk_flags, policy, council, load_problems=(), accepted_flags=()):
     """Apply the gate rules in order and return the decision record."""
     weights = policy["weights"]
     delta = revision > 0
@@ -241,7 +261,7 @@ def evaluate(reviews, revision, plan_risk_flags, policy, council, load_problems=
     spread = round(max(scores) - min(scores), 1) if scores else None
     models = {model_identity(s["model"]) for s in summaries}
     unknown_flags = [f for f in risk_flags if f not in policy.get("risk_flags", {})]
-    tiers = {f: flag_tier(policy, f) for f in risk_flags}
+    tiers = {f: flag_tier(policy, f, accepted_flags) for f in risk_flags}
     escalating = [f for f in risk_flags if tiers[f] == "escalate"]
     strict = [f for f in risk_flags if tiers[f] == "strict"]
 
@@ -261,6 +281,7 @@ def evaluate(reviews, revision, plan_risk_flags, policy, council, load_problems=
             "issues": issues,
             "risk_flags": risk_flags,
             "risk_flag_tiers": tiers,
+            "accepted_flags": sorted(accepted_flags),
             "unknown_risk_flags": unknown_flags,
         }
 
@@ -314,7 +335,7 @@ def evaluate(reviews, revision, plan_risk_flags, policy, council, load_problems=
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Apply the factory policy to one Council round.")
-    parser.add_argument("reviews_dir", type=Path)
+    parser.add_argument("reviews_dir", type=Path, nargs="?")
     parser.add_argument("--revision", type=int,
                         help="this run's round: 0 for its first, 1 after its first Revise, and so on; "
                              "every round above 0 is a Delta round")
@@ -324,10 +345,26 @@ def main(argv=None):
                         help="a policy override file; repeat to layer several")
     parser.add_argument("--council", type=Path,
                         help="the round's resolved Council (round-N/council.json); required unless --check")
+    parser.add_argument("--accept-flag", action="append", default=[], dest="accepted_flags",
+                        help="a Risk flag the owner accepted on the Factory ticket (accept:<flag>); "
+                             "judged as strict; repeat for several")
+    parser.add_argument("--declared", action="store_true",
+                        help="only split the --risk-flag values by effective tier, as JSON, before any round")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--check", action="store_true",
                         help="only validate the reviews: print each problem, exit 1 when there is any")
     args = parser.parse_args(argv)
+
+    if args.declared:
+        try:
+            policy = load_policy(args.policy)
+        except PolicyError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+        print(json.dumps(declared_tiers(args.risk_flags, policy, args.accepted_flags)))
+        return 0
+    if args.reviews_dir is None:
+        parser.error("reviews_dir is required unless --declared is given")
 
     if args.check:
         if not args.reviews_dir.is_dir():
@@ -355,7 +392,7 @@ def main(argv=None):
         return 2
 
     reviews, problems = load_reviews(args.reviews_dir)
-    record = evaluate(reviews, args.revision, args.risk_flags, policy, council, problems)
+    record = evaluate(reviews, args.revision, args.risk_flags, policy, council, problems, args.accepted_flags)
     record["policy"] = policy
 
     out = args.out or args.reviews_dir.resolve().parent / "decision.json"
