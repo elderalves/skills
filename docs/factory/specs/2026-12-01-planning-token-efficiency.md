@@ -133,6 +133,7 @@ The final comment gets one **Usage** line with per-stage totals and the run tota
 | `alves-factory-run/SKILL.md` | Thin orchestration, fresh plan and Revise subagents on Planner seats, reuse and resume, escalate-flag skip, `accept:` labels, Plan snapshots per round, Usage line |
 | `alves-factory-run/scripts/council.py` | Resolve `planner` / `planners` into `planner.json` |
 | `alves-factory-run/scripts/usage.py` (new) | Usage per stage |
+| `alves-factory-run/scripts/plan_reuse.py` (new) | The staleness check, and moving `base_commit` to HEAD on reuse |
 | `alves-factory-run/references/config.md` | Document `planner`, `planners` and `delta_options` |
 | `alves-factory-run/references/linear-record.md` | `gate:unreviewed`, `accept:<flag>`, Escalation comment for declared flags, Usage line |
 | `alves-factory-plan/SKILL.md` | Revise reads only what Issues cite; size check in step 6; owner answers as Issues |
