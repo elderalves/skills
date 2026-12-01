@@ -204,7 +204,8 @@ def main(argv=None):
         return 2
     for warning in warnings:
         print(f"warning: {warning}", file=sys.stderr)
-    print(output, end="")
+    # With --out the run keeps only the path in its context; the seats are in the file.
+    print("\n".join(str(path) for path in (args.out, args.planner_out) if path) if args.out else output.rstrip())
     return 0
 
 

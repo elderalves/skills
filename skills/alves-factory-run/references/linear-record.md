@@ -111,7 +111,7 @@ Linear renders no HTML, so the raw decision is a plain fenced block, never a `<d
 
 ## Needs your decision
 
-❓ **Q1**: <Blocker question, with the options and the factory's recommendation>
+❓ **Q1**: <the Blocker's `question`, verbatim: it already carries the options and a recommendation>
    _Why only you:_ <why_owner> · _Evidence:_ <evidence>
 
 <for an Escalation without Blockers: the rule that fired and its reasons, e.g. each Risk flag>

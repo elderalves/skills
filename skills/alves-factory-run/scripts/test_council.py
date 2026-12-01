@@ -292,7 +292,7 @@ class Cli(unittest.TestCase):
             planner_out = Path(work) / "planner.json"
             code, output, stdout, _ = self.run_cli(work, config(), "--planner-out", str(planner_out))
             self.assertEqual(code, 0)
-            self.assertEqual(json.loads(stdout), json.loads(output.read_text(encoding="utf-8")))
+            self.assertEqual(stdout.split(), [str(output), str(planner_out)])
             self.assertEqual(json.loads(planner_out.read_text(encoding="utf-8"))["revise"],
                              seat("claudeAgent", "claude-sonnet-5-5", effort="high"))
 
@@ -330,7 +330,9 @@ class Cli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             code, output, stdout, _ = self.run_cli(work, config())
             self.assertEqual(code, 0)
-            self.assertEqual(json.loads(stdout), json.loads(output.read_text(encoding="utf-8")))
+            self.assertEqual(stdout.strip(), str(output))
+            self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["architecture"],
+                             seat("claudeAgent", "claude-opus-5-5"))
 
     def test_cli_applies_policy_layers_in_order(self):
         with tempfile.TemporaryDirectory() as work:
