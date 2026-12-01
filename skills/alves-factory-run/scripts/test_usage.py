@@ -116,6 +116,19 @@ class Usage(unittest.TestCase):
         self.assertTrue(line.startswith("**Usage:** run 12.0k in / 150 out · plan 5.0k in / 500 out"))
         self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["line"], line)
 
+    def test_run_thread_that_started_before_the_recorded_start_counts(self):
+        claude_transcript(self.claude / "p" / "run.jsonl",
+                          f"Use the alves-factory-run skill on RTP-1; plans follow alves-factory-plan in {WORK}.",
+                          "2026-12-01T09:58:30Z", [(10, 1000, 5000, 100)])
+        report = self.collect()
+        self.assertEqual(report["stages"]["run"]["output"], 100)
+        self.assertEqual(report["stages"]["plan"]["output"], 500)
+
+    def test_turns_outside_the_window_are_not_counted(self):
+        claude_transcript(self.claude / "p" / "early.jsonl", "Use the alves-factory-run skill on ALV-1.",
+                          "2026-12-01T09:30:00Z", [(1, 1, 1, 7)])
+        self.assertNotIn(7, [e["output"] for e in self.collect()["stages"].values()])
+
     def test_short_numbers(self):
         self.assertEqual([usage.short(n) for n in (950, 12_345, 4_200_000)], ["950", "12.3k", "4.2M"])
 

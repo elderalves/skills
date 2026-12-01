@@ -24,6 +24,10 @@ from pathlib import Path
 
 HOME = Path.home()
 REVIEW = re.compile(r"round-(\d+)/reviews/([a-z-]+)\.json")
+SKILL = re.compile(r"Use the (alves-factory-[a-z]+) skill")
+# The run records its start a few turns into its own session, so Claude turns this long
+# before the start still count.
+LEAD = datetime.timedelta(minutes=10)
 FIELDS = ("fresh", "cache_write", "cache_read", "output")
 
 
@@ -37,6 +41,9 @@ def stage_of(prompt):
     review = REVIEW.search(prompt)
     if review:
         return f"round {review.group(1)} {review.group(2)}"
+    named = SKILL.search(prompt)
+    if named and named.group(1) == "alves-factory-run":
+        return "run"
     if "alves-factory-plan" in prompt:
         return "revise" if ("--revise" in prompt or "--answers" in prompt) else "plan"
     if "alves-factory-run" in prompt:
@@ -62,8 +69,10 @@ def claude_sessions(root, work_dir, since, until):
         if work_dir not in raw:
             continue
         lines = [json.loads(line) for line in raw.splitlines() if line.strip().startswith("{")]
-        stamps = [parse_time(o["timestamp"]) for o in lines if o.get("timestamp")]
-        if not stamps or not since <= min(stamps) <= until:
+        lines = [o for o in lines if o.get("timestamp")
+                 and since - LEAD <= parse_time(o["timestamp"]) <= until]
+        stamps = [parse_time(o["timestamp"]) for o in lines]
+        if not stamps:
             continue
         prompt = next((text_of(o.get("message", {}).get("content")) for o in lines
                        if o.get("type") == "user" and not o.get("isMeta")), "")
