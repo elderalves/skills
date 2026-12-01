@@ -136,6 +136,8 @@ Moving it to **Plan Approved** is refused while it carries `gate:unreviewed`.
 
 **Blocked comment**: the step that failed, the exact error, and what would unblock it.
 
+**Usage line**: the run's last comment ends with the line `usage.py` prints, such as `**Usage:** run 1.2M in / 20k out · plan 3.1M in / 60k out · round 0 architecture … · total 9.8M in (8.9M cache read) / 140k out`. It is the run's token use per stage, read from the harnesses' local session logs, so the owner can compare runs.
+
 **Filing comment**, on a Discovered ticket, posted by `upstream.py file` before it searches the Upstream tracker or creates a ticket there. It is the filing intent: a restarted run looks for a ticket with exactly this title, created since this time, before it creates one, so a later retitle of the Factory ticket changes nothing. The title is a JSON string in a code span; [trackers.md](trackers.md#filing-a-discovered-ticket) has the details.
 
 ```markdown

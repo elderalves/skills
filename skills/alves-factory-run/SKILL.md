@@ -27,6 +27,8 @@ Run one **planning run**: from an Upstream ticket to a Gate decision, with no hu
 
 **Audit boundary.** Before claiming, posting, changing state, filing upstream or promoting, read a supplied Factory ticket with `python ~/.agents/skills/alves-factory-run/scripts/linear.py get-work <ticket>`. An Audit ticket is not implementation work: stop with no writes and direct its requested review to `ux-validation`. This check also applies to direct invocation and owner promotion.
 
+Record the **run start** (`date -u +%Y-%m-%dT%H:%M:%SZ`) before step 1: the Usage line counts sessions from then.
+
 1. **Resolve the project.** For a Factory ticket, read it with `linear.py get-work` (and, when it carries the `discovered` label, its comments with `linear.py comments`):
    - not carrying `discovered`, with an Upstream link: the upstream ref derived from it per [linear-record.md](references/linear-record.md);
    - carrying `discovered`, with the Upstream link the factory made: the upstream ref derived from that link. Only a factory-made link counts, per [trackers.md](references/trackers.md#filing-a-discovered-ticket): its derived ref is the one the latest factory `## Filed upstream` comment names, or, for a filing a dead run left half done, its title is exactly its derived ref and a factory `## Filing upstream` comment exists (step 2b finishes that filing). Any other link, even to the same tracker, is context the owner attached;
@@ -89,4 +91,6 @@ For a Factory ticket carrying `UX-CANDIDATE` provenance, export its private sour
 
 7. **Blocked.** Post a comment naming the step, the exact error, and what would unblock it, and set **Blocked**. When the failure happened before step 2 claimed a ticket, report it in the run's final reply only.
 
-**Done when** the Factory ticket is in Plan Approved, Needs Human or Blocked with a factory comment explaining why (or, in a dry run, `record/` holds that final status and comment). Reply with the Factory ticket's URL, the final status, the Gate decision of the last round, the GitHub account when it was `detected` rather than pinned, and the `default_assignee` step 2b reported, if any.
+**Usage line.** Before posting the run's last comment (the final round comment, or the Escalation or Blocked comment), run `python <skill-dir>/scripts/usage.py <work-dir> --since <run start>` and end that comment with the line it prints; it also writes `<work-dir>/usage.json`. It reads only local session logs. When it fails, or the run has no work dir yet, post the comment without the line and say why in the final reply.
+
+**Done when** the Factory ticket is in Plan Approved, Needs Human or Blocked with a factory comment explaining why (or, in a dry run, `record/` holds that final status and comment). Reply with the Factory ticket's URL, the final status, the Gate decision of the last round, the Usage line, the GitHub account when it was `detected` rather than pinned, and the `default_assignee` step 2b reported, if any.
