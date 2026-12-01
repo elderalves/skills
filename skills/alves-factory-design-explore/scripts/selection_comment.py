@@ -22,6 +22,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_cost  # noqa: E402
 
 TOP_FINDINGS = 3
+TOP_STRENGTHS = 4
+
+
+def top_strengths(strengths, limit=TOP_STRENGTHS):
+    """Up to `limit` strengths, taken in turn from each seat so every seat is heard."""
+    by_seat = {}
+    for s in strengths:
+        by_seat.setdefault(s["seat"], []).append(s)
+    picked, queues = [], list(by_seat.values())
+    while queues and len(picked) < limit:
+        for queue in list(queues):
+            if len(picked) == limit:
+                break
+            picked.append(queue.pop(0))
+            if not queue:
+                queues.remove(queue)
+    return picked
 
 
 def read(path):
@@ -35,6 +52,13 @@ def label(criterion):
 
 def one_line(text):
     return " ".join(str(text).split())
+
+
+def sentence(text):
+    """One line, capitalised and ending in a full stop."""
+    text = one_line(text)
+    text = text[:1].upper() + text[1:]
+    return text if text.endswith((".", "!", "?")) else text + "."
 
 
 def build(decision, designs, uploads, round_no, figma_url, page_id, cost_line=None, arm=None):
@@ -84,17 +108,15 @@ def build(decision, designs, uploads, round_no, figma_url, page_id, cost_line=No
         lines += [f"{i}. **{f['severity']} · {label(f['criterion'])}**: {one_line(f['problem'])} "
                   f"_({one_line(f['element'])})_ → {one_line(f['fix'])}" for i, f in enumerate(findings, 1)]
         lines += ["", "**Strengths:**" if d["strengths"] else "**Strengths:** none named"]
-        lines += [f"- {one_line(s['strength'])}" for s in d["strengths"]]
+        lines += [f"- {one_line(s['strength'])}" for s in top_strengths(d["strengths"])]
         weakest = min(criteria, key=lambda c: (d["criteria"][c]["score"], -policy["weights"][c]))
         tradeoffs = [one_line(m["tradeoff"]) if m.get("tradeoff") else None,
                      f"Weakest criterion: {label(weakest)} ({d['criteria'][weakest]['score']})."]
         tradeoffs += [f"Vetoed: {one_line(r)}." for r in d["veto_reasons"]]
         lines += ["", "**Trade-offs:** " + " ".join(t for t in tradeoffs if t), ""]
     lines += ["### Council recommendation", ""]
-    if best:
-        lines.append(f"**{best}**. " + " ".join(one_line(r) for r in decision["reasons"]))
-    else:
-        lines.append("**None.** " + " ".join(one_line(r) for r in decision["reasons"]))
+    reasons = " ".join(sentence(r) for r in decision["reasons"])
+    lines.append(f"**{best}**. {reasons}" if best else f"**None.** {reasons}")
     lines += ["", "The Council recommends; it never selects.", "",
               f"**Figma:** [the ticket's page in the Factory Figma file]({figma_url})", "",
               "**To continue:** reply with your Selection (\"B\", or \"B, with C's side panel\"), then move the ticket to "

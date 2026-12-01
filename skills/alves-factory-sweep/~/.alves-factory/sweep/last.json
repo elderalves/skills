@@ -1,0 +1,13 @@
+{
+  "swept_at": "2026-11-30T09:43:42.607721+00:00",
+  "limits": {
+    "stale_planning_hours": 3,
+    "stale_implementing_hours": 6,
+    "dropped_trigger_minutes": 30,
+    "triage_window_days": 14
+  },
+  "actions": [],
+  "start": null,
+  "deferred": [],
+  "notes": []
+}

@@ -75,14 +75,19 @@ class Comment(unittest.TestCase):
         self.assertIn("- product-designer likes A", section)
         self.assertIn("**Trade-offs:** gives up something for A Weakest criterion: usability (6).", section)
 
+    def test_strengths_are_capped_and_taken_in_turn_from_each_seat(self):
+        strengths = [{"seat": "a", "strength": f"a{i}"} for i in range(5)] + [{"seat": "b", "strength": "b0"}]
+        self.assertEqual([s["strength"] for s in sc.top_strengths(strengths)], ["a0", "b0", "a1", "a2"])
+        self.assertEqual(len(sc.top_strengths(strengths[:2])), 2)
+
     def test_a_veto_shows_in_the_table_the_section_and_the_recommendation(self):
         text = build(scores=(6, 9, 8), vetoed=("B",))
         self.assertIn("| **Score (0–10)** | **8.00** | 6.00 | 9.00 ⛔ veto |", text)
         self.assertIn("- ⛔ **accessibility**: contrast 2.4:1 _(grey labels)_", text)
-        self.assertIn("**C**. C scores 8.0, the highest of the designs without a veto", text)
+        self.assertIn("**C**. C scores 8.0, the highest of the designs without a veto. B is vetoed: critical accessibility defect: contrast 2.4:1 (grey labels).", text)
 
     def test_every_design_vetoed_recommends_none(self):
-        self.assertIn("**None.** every design has a critical usability or accessibility defect",
+        self.assertIn("**None.** Every design has a critical usability or accessibility defect.",
                       build(vetoed=("A", "B", "C")))
 
     def test_the_council_never_selects_and_the_owner_is_told_how_to_continue(self):

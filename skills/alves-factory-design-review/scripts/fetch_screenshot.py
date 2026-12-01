@@ -16,6 +16,8 @@ import urllib.request
 from pathlib import Path
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# Figma's asset host answers Python's default User-Agent with 202 and an empty body.
+USER_AGENT = "alves-factory/1.0"
 
 
 def png_size(data):
@@ -28,12 +30,15 @@ def png_size(data):
 def fetch(url, out, timeout=60):
     if not url.startswith(("https://", "http://")):
         raise ValueError(f"not an http(s) URL: {url}")
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:
-            data = response.read()
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            status, data = response.status, response.read()
     except urllib.error.HTTPError as error:
         error.close()
         raise
+    if status != 200:
+        raise ValueError(f"the URL answered HTTP {status} instead of 200 ({len(data)} bytes)")
     if png_size(data) is None:
         raise ValueError(f"the URL did not return a PNG ({len(data)} bytes)")
     out = Path(out)

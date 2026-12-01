@@ -26,6 +26,10 @@ BODIES = {"/shot.png": png(3, 2), "/page.html": b"<html>expired</html>"}
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/bot-check.png" or "Python-urllib" in self.headers.get("User-Agent", ""):
+            self.send_response(202)  # what Figma's asset host does for Python's default User-Agent
+            self.end_headers()
+            return
         body = BODIES.get(self.path)
         self.send_response(200 if body else 404)
         self.end_headers()
@@ -75,6 +79,15 @@ class Fetch(unittest.TestCase):
         code, _, err = self.main(f"{self.base}/missing.png", str(self.out))
         self.assertEqual(code, 1)
         self.assertIn("404", err)
+
+    def test_sends_its_own_user_agent(self):
+        self.assertEqual(self.main(f"{self.base}/shot.png", str(self.out))[0], 0)
+
+    def test_a_202_answer_is_an_error_not_a_png(self):
+        code, _, err = self.main(f"{self.base}/bot-check.png", str(self.out))
+        self.assertEqual(code, 1)
+        self.assertIn("HTTP 202", err)
+        self.assertFalse(self.out.exists())
 
     def test_only_http_urls(self):
         self.assertEqual(self.main("file:///etc/passwd", str(self.out))[0], 1)
