@@ -9,7 +9,7 @@ Turn one Upstream ticket into a **Plan** an agent can implement unattended, or r
 ## Inputs
 
 - `<work-dir>`: the run's work dir (`~/.alves-factory/runs/<upstream-ref>/`, outside the project repo). `ticket.md` holds the Upstream ticket, its comments, any **owner answers** from earlier Escalations, its base commit, and its parent ticket when it has one. The parent is context only: it can justify a choice, and it never adds requirements.
-- The current directory is the project repo, at the base commit. It is **read-only** for you: read files and run read-only git commands (`log`, `show`, `grep`, `blame`); change nothing, install nothing, run no build or script.
+- The current directory is the project repo, at the base commit. It is **read-only** for you: read files and run read-only git commands (`log`, `show`, `grep`, `blame`), and read-only `gh` commands (`pr view`, `issue view`) with the run's GitHub account as your prompt gives it; change nothing, install nothing, run no build or script.
 - `--revise <decision.json>`: revise the existing `PLAN.md` against that round's Issues instead of planning from scratch.
 - `--answers`: revise the existing `PLAN.md`, reused from the record, against the **Owner answers** in `ticket.md` that came after it. Each answer is an Issue to apply.
 

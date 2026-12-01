@@ -13,7 +13,7 @@ Run one **implementation run**: from an approved Plan to a PR, promoted ready fo
 ## Arguments
 
 - A **Factory ticket** identifier (`ALV-12`) or an **upstream ref** (`PROJ-123`).
-- `--dry-run`: take `PLAN.md` and `ASSUMPTIONS.md` from the planning run's local work dir, implement and verify on the local branch, and stop there: no push, no PR, no Linear or Upstream writes. The record goes to `<work-dir>/implementation/record/` as numbered files.
+- `--dry-run`: take `PLAN.md` and `ASSUMPTIONS.md` from the planning run's local work dir (a planning dry run's `<work-dir>.dryrun/` when it exists), implement and verify on the local branch, and stop there: no push, no PR, no Linear or Upstream writes. The record goes to `<work-dir>/implementation/record/` as numbered files.
 - `--promote`: a **promotion** run instead, started when the owner moves the ticket from In Review to Team Review (see **Promotion**).
 
 ## Guardrails

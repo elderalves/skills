@@ -1,14 +1,14 @@
 ---
 name: alves-factory-review
 description: Stage of alves-factory-run. Run one Council round on a factory Plan, three independent reviewers on the configured models scoring a shared rubric, then apply the deterministic gate to reach a Gate decision. Use when alves-factory-run reaches plan review, or to re-score a Plan in a factory work dir.
-argument-hint: <work-dir> --revision <N> [--council <file>] [--policy <file> ...]
+argument-hint: <work-dir> --revision <N> [--repo <path>] [--council <file>] [--accept-flag <id> ...] [--policy <file> ...]
 ---
 
 Run one **Council round** on the Plan in a factory work dir and return its **Gate decision**: `implement`, `revise` or `escalate`. Reviewers judge; `scripts/gate.py` decides. Terms follow the factory glossary (`~/.agents/docs/factory/GLOSSARY.md`).
 
 ## Inputs
 
-- `<work-dir>`: the run's work dir (`~/.alves-factory/runs/<upstream-ref>/`, outside the project repo), holding `ticket.md` (the Upstream ticket), `PLAN.md` and `ASSUMPTIONS.md`. The current directory is the project repo the Plan targets.
+- `<work-dir>`: the run's work dir (`~/.alves-factory/runs/<upstream-ref>/`, outside the project repo), holding `ticket.md` (the Upstream ticket), `PLAN.md` and `ASSUMPTIONS.md`. The project repo the Plan targets is `--repo <path>` when given (the run's planning checkout, at the base commit), else the current directory.
 - `--revision <N>`: this run's round: `0` for its first, `1` after its first Revise, and so on. Round `N` lives in `<work-dir>/round-<N>/`. Every round above `0` is a **Delta round** ([ADR 0018](../../docs/factory/adr/0018-rounds-after-a-revise-are-delta-rounds.md)); the Plan's own frontmatter `revision` may be higher, when a later run reused it.
 - `--accept-flag <id>`: a Risk flag the owner accepted on the Factory ticket (`accept:<id>` label); repeat for several. The gate judges it as strict.
 - `--policy <file>`: policy overrides to pass to the gate, in order (the caller supplies `~/.alves-factory/policy.json` and any project override).
@@ -41,7 +41,7 @@ The Plan's declared Risk flags are the `risk_flags` list in `PLAN.md`'s YAML fro
 
    When a seat is disabled, missing, has an unsupported option or fails authentication, report the exact problem and stop as `blocked`. Only the owner changes a seat, by instruction or in configuration. The gate escalates any review not written by its lens's seat (`council-mismatch`), and checks the policy's optional `min_models` floor; one model on several lenses is allowed unless that floor says otherwise.
 
-3. **Dispatch all three in parallel.** Each reviewer's prompt is, in order: [references/reviewer-brief.md](references/reviewer-brief.md), its mandate file, then the absolute paths of the work dir, the repo, its output file `round-<N>/reviews/<lens>.json`, and (when `N > 0`) the previous `decision.json` and `round-<N>/plan.diff`. Wait for all three to finish.
+3. **Dispatch all three in parallel.** Each reviewer's prompt names its instructions by absolute path, for the reviewer to read itself, rather than pasting them: `Read and follow <skill-dir>/references/reviewer-brief.md, then your mandate <skill-dir>/reviewers/<lens>.md.` Then come its seat (`providerInstanceId`, `model`), and the absolute paths of the work dir, the repo, its output file `round-<N>/reviews/<lens>.json`, and (when `N > 0`) the previous `decision.json` and `round-<N>/plan.diff`. Wait for all three to finish.
 
 4. **Check each review** with `python <skill-dir>/scripts/gate.py <work-dir>/round-<N>/reviews --check --revision <N>`, which validates every file against [references/review-schema.md](references/review-schema.md) (including that each verdict matches its Issues and Blockers) and prints `ok` or one problem per line. Re-dispatch a reviewer once, with its problems quoted, when its file is missing or has problems. A reviewer that fails twice keeps no file; record why for the summary.
 

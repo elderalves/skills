@@ -159,6 +159,21 @@ Each script change ships test-first with its `test_*.py` (ADR 0004).
 
 Then do a dry run (`--dry-run`) on one `RTP-` ticket, and compare its Usage line with the baseline.
 
+## After the first dry run (2026-12-01)
+
+A dry run of RTP-49542 on this branch took 13.0M input tokens against the live run's 15.4M. The run thread used 6.2M over 51 turns at about 120k context, and every round chased a stale base: the fix had already merged, and the Jira ticket was in Ready For Deploy. These changes followed:
+
+- **A thinner run thread.**
+  - It reads references only at the linked section and batches each step's record writes.
+  - Reviewers read their brief and mandate from paths, instead of the run pasting them.
+  - `ticket.py` reads the Upstream ticket in one call. The run used to assemble it by hand over several turns.
+- **The base commit is `origin/<base_branch>`.** When the checkout's HEAD differs, the run plans in a detached planning checkout at `<work-dir>/checkout`.
+- **Already delivered.** The run stops at **Needs Human** without planning when the Upstream ticket is already delivered: a delivered status (`upstream.delivered_statuses`, default "Ready For Deploy" and "Done"), a closed GitHub issue, or a linked PR merged into `base_branch`. An owner answer after that comment lets the next run plan whatever is left.
+- **Dry runs get their own work dir**, `<ref>.dryrun`.
+- **Planner seats get the run's GitHub account** for read-only `gh` commands.
+- **Jira comments are read with their dates** in one JSON object (`view --fields comment`), instead of `comment list --paginate`.
+- **Delegated stages are told not to rename the thread.**
+
 ## Done when
 
 - A `--dry-run` planning run on an `RTP-` ticket completes with every new path exercised by tests.

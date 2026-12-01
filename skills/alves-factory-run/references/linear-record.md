@@ -120,6 +120,20 @@ Linear renders no HTML, so the raw decision is a plain fenced block, never a `<d
 or move it to **Plan Approved** to implement the current Plan as it stands.
 ```
 
+**Already-delivered comment**: the Upstream ticket's work already exists, so the run planned nothing:
+
+```markdown
+[alves-factory]
+
+## Already delivered
+
+The Upstream ticket is delivered: <each reason, e.g. "status Ready For Deploy", "merged PR <url>">.
+
+## Needs your decision
+
+❓ **Q1**: Is anything left to build? Reply with what remains and move the ticket to **Ready** to plan only that, or move it to **Canceled**.
+```
+
 **Declared-flag escalation**: the Plan declares escalate-tier Risk flags, so no Council round ran and the Plan is unreviewed:
 
 ```markdown
