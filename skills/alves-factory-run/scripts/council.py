@@ -1,7 +1,8 @@
-"""Resolve Council and Planner seats from bundled defaults, owner settings and one project.
+"""Resolve Council, Planner, and design Council seats from bundled defaults and project settings.
 
     python council.py --project PCS- [--config ~/.alves-factory/projects.json] [--policy FILE ...]
                       [--out FILE] [--planner-out FILE]
+    python council.py --design --project PCS- [--policy FILE ...] [--out FILE]
 
 Council layers, each replacing whole lenses: the bundled default Council, the
 top-level `council`, then the project entry's `council` (an inline object, or the
@@ -34,6 +35,9 @@ DEFAULT_COUNCIL = REVIEW_SKILL / "assets" / "default-council.json"
 DEFAULT_PLANNER = Path(__file__).resolve().parents[2] / "alves-factory-plan" / "assets" / "default-planner.json"
 LENSES = {"requirements", "architecture", "testing-risk"}
 PLANNER_ROLES = {"plan", "revise"}
+DESIGN_REVIEW_SKILL = Path(__file__).resolve().parents[2] / "alves-factory-design-review"
+DEFAULT_DESIGN_COUNCIL = DESIGN_REVIEW_SKILL / "assets" / "default-council.json"
+DESIGN_SEATS = {"product-designer", "art-director", "design-system"}
 TARGET_FIELDS = {"providerInstanceId", "model", "options"}
 GO_PREFIX = "opencode-go/"
 
@@ -106,6 +110,22 @@ def project_council(config, entry, project_match):
     return project_layer(config, entry, project_match, "council", "councils", "Councils")
 
 
+def project_design_council(config, entry, project_match):
+    block = entry.get("design", {})
+    if not isinstance(block, dict):
+        raise ConfigError(f"projects[{project_match}].design must be an object")
+    chosen = block.get("council", {})
+    if not isinstance(chosen, str):
+        return f"projects[{project_match}].design.council", chosen
+    councils = config.get("design_councils", {})
+    if not isinstance(councils, dict):
+        raise ConfigError("design_councils must be an object of named Councils")
+    if chosen not in councils:
+        raise ConfigError(f"projects[{project_match}].design.council names {chosen!r}, "
+                          f"which is not in design_councils ({sorted(councils) or 'none defined'})")
+    return f"design_councils.{chosen}", councils[chosen]
+
+
 def select_entry(config, project_match, linear_project=None):
     """The one projects.json entry with this match (told apart by `linear_project`, ignoring case)."""
     projects = config.get("projects")
@@ -121,10 +141,12 @@ def select_entry(config, project_match, linear_project=None):
     return matches[0]
 
 
-def resolve(config, project_match, policy=None, warnings=None, linear_project=None):
+def resolve(config, project_match, policy=None, warnings=None, linear_project=None, design=False):
     """Merge the Council layers; check them against `policy`; append billing warnings.
 
     Entries sharing one match are told apart by `linear_project` (compared ignoring case)."""
+    if design:
+        return resolve_design(config, project_match, policy, warnings, linear_project)
     entry = select_entry(config, project_match, linear_project)
     council = read_object(DEFAULT_COUNCIL)
     sources = {}
@@ -153,6 +175,36 @@ def resolve_planner(config, project_match, linear_project=None, warnings=None):
     if warnings is not None:
         warnings.extend(billing_warnings(planner, sources))
     return planner
+
+
+def resolve_design(config, project_match, policy=None, warnings=None, linear_project=None):
+    entry = select_entry(config, project_match, linear_project)
+    council = read_object(DEFAULT_DESIGN_COUNCIL)
+    sources = {}
+    for source, layer in (("defaults", council), ("design_council", config.get("design_council", {})),
+                          project_design_council(config, entry, project_match)):
+        validate_seats(layer, source, DESIGN_SEATS, "reviewer lens", "lenses")
+        council = {**council, **copy.deepcopy(layer)}
+        sources.update(dict.fromkeys(layer, source))
+    if policy is not None:
+        try:
+            design_gate().check_council(council, policy, "the resolved design Council")
+        except design_gate().PolicyError as error:
+            seated = ", ".join(f"{lens}={council[lens]['target']['model']} via "
+                               f"{council[lens]['target']['providerInstanceId']} ({sources[lens]})"
+                               for lens in sorted(council))
+            raise ConfigError(f"{error}: {seated}") from error
+    if warnings is not None:
+        warnings.extend(billing_warnings(council, sources))
+    return council
+
+
+def design_gate():
+    """Load the design review's policy and Council gate module."""
+    if "design_gate" not in sys.modules:
+        sys.path.insert(0, str(DESIGN_REVIEW_SKILL / "scripts"))
+    import design_gate as module
+    return module
 
 
 def check_model_floor(council, sources, floor):
@@ -185,21 +237,28 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, default=factory_home() / "projects.json")
     parser.add_argument("--policy", action="append", default=[],
                         help="a gate policy layer, as passed to the review; repeat to layer several")
+    parser.add_argument("--design", action="store_true",
+                        help="resolve the design Council; --policy files are then design policy layers")
     parser.add_argument("--out", type=Path, help="write the resolved Council into the run's work dir")
     parser.add_argument("--planner-out", type=Path, help="write the resolved Planner seats into the run's work dir")
     args = parser.parse_args(argv)
     try:
-        policy = gate.load_policy(args.policy)
         warnings = []
         config = read_object(args.config)
-        result = resolve(config, args.project, policy, warnings, args.linear_project)
-        planner = resolve_planner(config, args.project, args.linear_project, warnings)
+        if args.design:
+            policy = design_gate().load_policy(args.policy)
+            result = resolve_design(config, args.project, policy, warnings, args.linear_project)
+            planner = None
+        else:
+            policy = gate.load_policy(args.policy)
+            result = resolve(config, args.project, policy, warnings, args.linear_project)
+            planner = resolve_planner(config, args.project, args.linear_project, warnings)
         output = json.dumps(result, indent=2) + "\n"
         if args.out:
             args.out.write_text(output, encoding="utf-8")
-        if args.planner_out:
+        if args.planner_out and planner is not None:
             args.planner_out.write_text(json.dumps(planner, indent=2) + "\n", encoding="utf-8")
-    except (ConfigError, gate.PolicyError, OSError) as error:
+    except (ConfigError, gate.PolicyError, OSError, design_gate().PolicyError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     for warning in warnings:
