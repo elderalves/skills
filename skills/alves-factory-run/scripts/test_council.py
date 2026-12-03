@@ -23,6 +23,9 @@ def seat(instance, model, **options):
     return {"target": target}
 
 
+DEFAULT_PLAN_ARCHITECTURE = seat(*SONNET, effort="high")
+
+
 def seats(*targets):
     lenses = ["requirements", "architecture", "testing-risk"]
     return {lens: seat(*target) for lens, target in zip(lenses, targets)}
@@ -41,7 +44,7 @@ class Resolve(unittest.TestCase):
         result = council.resolve(config(), "PCS-")
         self.assertEqual(result, {
             "requirements": seat("codex", "gpt-6.1-terra", reasoningEffort="medium"),
-            "architecture": seat("claudeAgent", "claude-opus-5-5"),
+            "architecture": DEFAULT_PLAN_ARCHITECTURE,
             "testing-risk": seat("opencode", "opencode-go/muse-spark-1.3-contributor", variant="high"),
         })
 
@@ -113,7 +116,7 @@ class NamedCouncils(unittest.TestCase):
         self.assertEqual(council.resolve(settings, "DXPX-"), metronome)
         self.assertEqual(council.resolve(settings, "RTP-"), metronome)
         self.assertEqual(council.resolve(settings, "PCS-")["architecture"],
-                         seat("claudeAgent", "claude-opus-5-5"))
+                         DEFAULT_PLAN_ARCHITECTURE)
 
     def test_shared_prefix_entries_are_told_apart_by_linear_project(self):
         explore = seats(OPUS, OPUS, SONNET)
@@ -122,7 +125,7 @@ class NamedCouncils(unittest.TestCase):
                                  {"match": "RTP-", "linear_project": "Explore Frontend", "council": "explore"}]}
         self.assertEqual(council.resolve(settings, "RTP-", linear_project="explore frontend"), explore)
         self.assertEqual(council.resolve(settings, "RTP-", linear_project="Empower Widgets")["architecture"],
-                         seat("claudeAgent", "claude-opus-5-5"))
+                         DEFAULT_PLAN_ARCHITECTURE)
         with self.assertRaisesRegex(council.ConfigError, "exactly one"):
             council.resolve(settings, "RTP-")
         with self.assertRaisesRegex(council.ConfigError, "exactly one"):
@@ -135,7 +138,7 @@ class NamedCouncils(unittest.TestCase):
         settings["projects"][0]["council"] = "agilekit"
         result = council.resolve(settings, "PCS-")
         self.assertEqual(result["requirements"], seat(*SONNET))
-        self.assertEqual(result["architecture"], seat("claudeAgent", "claude-opus-5-5"))
+        self.assertEqual(result["architecture"], DEFAULT_PLAN_ARCHITECTURE)
         self.assertEqual(result["testing-risk"], agilekit["testing-risk"])
 
     def test_unknown_name_is_an_error_not_a_fallback(self):
@@ -226,7 +229,7 @@ class DesignCouncils(unittest.TestCase):
 
     def test_the_plan_council_is_untouched_by_design_settings(self):
         cfg = config(design_council=design_seats(SONNET, SONNET, GPT))
-        self.assertEqual(council.resolve(cfg, "PCS-")["architecture"], seat(*OPUS))
+        self.assertEqual(council.resolve(cfg, "PCS-")["architecture"], DEFAULT_PLAN_ARCHITECTURE)
 
     def test_layers_shared_then_named_project_seats(self):
         cfg = config(design_council={"design-system": seat(*GPT)},
@@ -404,7 +407,7 @@ class Cli(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(stdout.strip(), str(output))
             self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["architecture"],
-                             seat("claudeAgent", "claude-opus-5-5"))
+                             DEFAULT_PLAN_ARCHITECTURE)
 
     def test_cli_applies_policy_layers_in_order(self):
         with tempfile.TemporaryDirectory() as work:

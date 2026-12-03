@@ -129,6 +129,22 @@ class Usage(unittest.TestCase):
                           "2026-12-01T09:30:00Z", [(1, 1, 1, 7)])
         self.assertNotIn(7, [e["output"] for e in self.collect()["stages"].values()])
 
+    def test_claude_receipt_marks_missing_stage_and_keeps_native_turn_identity(self):
+        work = "C:/factory/runs/RTP-1"
+        transcript = self.claude / "pilot" / "stable-session.jsonl"
+        claude_transcript(transcript, "Factory usage stage: diff review 0 requirements\nrun-marker",
+                          "2026-12-01T10:10:00Z", [(4, 100, 300, 20)], mention=work)
+        claude_transcript(self.claude / "pilot" / "not-the-ticket.jsonl",
+                          "Factory usage stage: diff review 0 architecture\nrun-marker",
+                          "2026-12-01T10:10:00Z", [(1, 1, 1, 1)], mention=work + "0")
+        receipt = usage.claude_receipt(self.claude, work, usage.parse_time("2026-12-01T09:59:00Z"),
+                                       usage.parse_time("2026-12-01T11:00:00Z"),
+                                       ["diff review 0 requirements", "diff review 0 architecture"], "run-marker")
+        self.assertEqual(len(receipt["sessions"]), 1)
+        self.assertEqual(receipt["sessions"][0]["turns"], [{"id": "m0", "at": "2026-12-01T10:10:00+00:00",
+                                                       "fresh": 4, "cache_write": 100, "cache_read": 300, "output": 20}])
+        self.assertEqual(receipt["missing"], ["Claude diff review 0 architecture transcript is missing"])
+
     def test_short_numbers(self):
         self.assertEqual([usage.short(n) for n in (950, 12_345, 4_200_000)], ["950", "12.3k", "4.2M"])
 

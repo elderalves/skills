@@ -1,7 +1,7 @@
 ---
 name: alves-factory-review
 description: Stage of alves-factory-run. Run one Council round on a factory Plan, three independent reviewers on the configured models scoring a shared rubric, then apply the deterministic gate to reach a Gate decision. Use when alves-factory-run reaches plan review, or to re-score a Plan in a factory work dir.
-argument-hint: <work-dir> --revision <N> [--repo <path>] [--council <file>] [--accept-flag <id> ...] [--policy <file> ...]
+argument-hint: <work-dir> --revision <N> [--repo <path>] [--council <file>] [--accept-flag <id> ...] [--policy <file> ...] [--usage-attempt <id>]
 ---
 
 Run one **Council round** on the Plan in a factory work dir and return its **Gate decision**: `implement`, `revise` or `escalate`. A `revise` at the revision cap with no Blocker open is a **Closing Revise** (`"closing": true`, rule `closing-revise`): the caller fixes or declines the open Issues and implements with no further round. Reviewers judge; `scripts/gate.py` decides, on votes rather than scores ([ADR 0019](../../docs/factory/adr/0019-the-gate-decides-on-votes-not-scores.md)). Terms follow the factory glossary (`~/.agents/docs/factory/GLOSSARY.md`).
@@ -13,6 +13,8 @@ Run one **Council round** on the Plan in a factory work dir and return its **Gat
 - `--accept-flag <id>`: a Risk flag the owner accepted on the Factory ticket (`accept:<id>` label); repeat for several. The gate judges it as strict.
 - `--policy <file>`: policy overrides to pass to the gate, in order (the caller supplies `~/.alves-factory/policy.json` and any project override).
 - `--council <file>`: the review targets resolved by the caller from [project config](../alves-factory-run/references/config.md#council-targets). If omitted, use [default-council.json](assets/default-council.json).
+
+- `--usage-attempt <id>`: for enrolled work, append this attempt ID and a line `Factory usage stage: plan review <N> <lens>` to each reviewer prompt. Keep the work dir in the prompt.
 
 The Plan's declared Risk flags are the `risk_flags` list in `PLAN.md`'s YAML frontmatter.
 

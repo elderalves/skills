@@ -10,7 +10,7 @@
     "target": { 
       "providerInstanceId": "claudeAgent", 
       "model": "claude-sonnet-5-5",
-      "options": { "reasoningEffort": "high" }
+      "options": { "effort": "high" }
     }
   },
   "testing-risk": {

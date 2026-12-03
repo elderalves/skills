@@ -16,6 +16,7 @@ counted as zero. Prints the one-line Usage summary; --out (default
 import argparse
 import datetime
 import json
+import hashlib
 import re
 import sqlite3
 import sys
@@ -25,6 +26,8 @@ from pathlib import Path
 HOME = Path.home()
 REVIEW = re.compile(r"round-(\d+)/reviews/([a-z-]+)\.json")
 SKILL = re.compile(r"Use the (alves-factory-[a-z]+) skill")
+DIFF = re.compile(r"diff-review-(\d+)/reviews/([a-z-]+)\.json")
+STAGE = re.compile(r"^Factory usage stage: ([a-z0-9 -]+)$", re.M)
 # The run records its start a few turns into its own session, so Claude turns this long
 # before the start still count.
 LEAD = datetime.timedelta(minutes=10)
@@ -38,7 +41,15 @@ def parse_time(value):
 
 def stage_of(prompt):
     """The stage a session's first prompt starts, or None when it is no factory stage."""
-    review = REVIEW.search(prompt)
+    explicit = STAGE.search(prompt)
+    if explicit:
+        return explicit.group(1)
+    diff = DIFF.search(prompt.replace("\\", "/"))
+    if diff:
+        return f"diff review {diff.group(1)} {diff.group(2)}"
+    if "alves-factory-implement" in prompt:
+        return "promotion" if "--promote" in prompt else "implementation"
+    review = REVIEW.search(prompt.replace("\\", "/"))
     if review:
         return f"round {review.group(1)} {review.group(2)}"
     named = SKILL.search(prompt)
@@ -59,38 +70,84 @@ def text_of(content):
     return ""
 
 
-def claude_sessions(root, work_dir, since, until):
-    """(stage, started, counts) for each Claude Code transcript of the run."""
-    found = []
-    for path in sorted(Path(root).glob("**/*.jsonl")):
+def mentions_work(raw, work_dir):
+    spellings = {str(work_dir), str(work_dir).replace("\\", "/")}
+    spellings |= {json.dumps(path, ensure_ascii=False)[1:-1] for path in spellings}
+    return any(re.search(re.escape(path) + r"(?=$|[\\\\/\s.,\x22'\x60])", raw, re.M)
+               for path in spellings)
+
+
+def claude_receipt(root, work_dir, since, until, expected=(), run_marker=None):
+    """Read timestamped Claude turns to deduplicate retries and apply a report cutoff."""
+    sessions, missing = [], []
+    root = Path(root)
+    if not root.is_dir():
+        return {"sessions": [], "missing": ["Claude transcripts unavailable"]}
+
+    for path in sorted(root.glob("**/*.jsonl")):
         if datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc) < since:
             continue
-        raw = path.read_text(encoding="utf-8", errors="ignore")
-        if work_dir not in raw:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        if not mentions_work(raw, work_dir) or (run_marker and run_marker not in raw):
             continue
-        lines = [json.loads(line) for line in raw.splitlines() if line.strip().startswith("{")]
-        lines = [o for o in lines if o.get("timestamp")
-                 and since - LEAD <= parse_time(o["timestamp"]) <= until]
-        stamps = [parse_time(o["timestamp"]) for o in lines]
-        if not stamps:
+        rows, damaged = [], False
+        for line in raw.splitlines():
+            try:
+                row = json.loads(line)
+                if isinstance(row, dict):
+                    rows.append(row)
+            except ValueError:
+                damaged |= bool(line.strip())
+        prompts = [text_of(row.get("message", {}).get("content")) for row in rows
+                   if row.get("type") == "user" and not row.get("isMeta")]
+        stage = next((name for name in map(stage_of, prompts) if name), None)
+        if not stage:
             continue
-        prompt = next((text_of(o.get("message", {}).get("content")) for o in lines
-                       if o.get("type") == "user" and not o.get("isMeta")), "")
-        stage = stage_of(prompt)
-        if stage is None:
-            continue
-        counts, seen = Counter(), set()
-        for o in lines:
-            message = o.get("message") or {}
-            if o.get("type") != "assistant" or message.get("id") in seen:
+        session_id = next((row["sessionId"] for row in rows if row.get("sessionId")), path.stem)
+        turns, started = {}, None
+        for row in rows:
+            if not row.get("timestamp"):
                 continue
-            seen.add(message.get("id"))
-            usage = message.get("usage") or {}
-            counts["fresh"] += usage.get("input_tokens") or 0
-            counts["cache_write"] += usage.get("cache_creation_input_tokens") or 0
-            counts["cache_read"] += usage.get("cache_read_input_tokens") or 0
-            counts["output"] += usage.get("output_tokens") or 0
-        found.append((stage, min(stamps), counts))
+            try:
+                at = parse_time(row["timestamp"])
+            except (TypeError, ValueError):
+                damaged = True
+                continue
+            if since - LEAD <= at <= until:
+                started = at if started is None else min(started, at)
+            if not since - LEAD <= at <= until or row.get("type") != "assistant":
+                continue
+            message = row.get("message") or {}
+            tokens = message.get("usage")
+            if not isinstance(tokens, dict):
+                continue
+            counts = {"fresh": tokens.get("input_tokens", 0), "cache_write": tokens.get("cache_creation_input_tokens", 0),
+                      "cache_read": tokens.get("cache_read_input_tokens", 0), "output": tokens.get("output_tokens", 0)}
+            if not message.get("id") or any(type(n) is not int or n < 0 for n in counts.values()):
+                damaged = True
+                continue
+            turns[message["id"]] = {"id": message["id"], "at": at.isoformat(), **counts}
+        if started is None:
+            continue
+        session_key = hashlib.sha256(str(session_id).encode()).hexdigest()
+        if not turns or damaged:
+            missing.append(f"Claude {stage} transcript {session_key[:12]} is incomplete")
+        if turns:
+            sessions.append({"id": session_key, "stage": stage, "started_at": started.isoformat(),
+                             "turns": list(turns.values())})
+
+    observed = {session["stage"] for session in sessions}
+    missing.extend(f"Claude {stage} transcript is missing" for stage in sorted(set(expected) - observed))
+    return {"sessions": sessions, "missing": sorted(set(missing))}
+
+
+def claude_sessions(root, work_dir, since, until):
+    found = []
+    for session in claude_receipt(root, work_dir, since, until)["sessions"]:
+        counts = Counter()
+        for turn in session["turns"]:
+            counts.update({field: turn[field] for field in FIELDS})
+        found.append((session["stage"], parse_time(session["started_at"]), counts))
     return found
 
 
@@ -195,6 +252,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Total one planning run's token usage per stage.")
     parser.add_argument("work_dir", type=Path)
     parser.add_argument("--since", required=True, help="when the run started, ISO-8601")
+    parser.add_argument("--claude-receipt", type=Path, help="write timestamped Claude turns and exit")
+    parser.add_argument("--expected-stage", action="append", default=[],
+                        help="a stage known to have dispatched Claude in this attempt")
+    parser.add_argument("--run-marker", help="unique run identity included in the relevant transcripts")
     parser.add_argument("--until", help="when it ended, ISO-8601 (default: now)")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--claude-root", type=Path, default=HOME / ".claude" / "projects")
@@ -204,7 +265,16 @@ def main(argv=None):
     try:
         since = parse_time(args.since)
         until = parse_time(args.until) if args.until else datetime.datetime.now(datetime.timezone.utc)
-        report = collect(str(args.work_dir.expanduser().resolve()), since, until,
+        path = args.work_dir.expanduser()
+        work_dir = (path.as_posix() if path.root and not path.is_absolute() else str(path.resolve()))
+        if args.claude_receipt:
+            receipt = claude_receipt(args.claude_root, work_dir, since, until,
+                                     args.expected_stage, args.run_marker)
+            args.claude_receipt.write_text(json.dumps(receipt, separators=(",", ":")) + "\n",
+                                           encoding="utf-8")
+            print(json.dumps({"sessions": len(receipt["sessions"]), "missing": receipt["missing"]}))
+            return 0
+        report = collect(work_dir, since, until,
                          args.claude_root, args.codex_root, args.opencode_db)
         report["line"] = usage_line(report)
         out = args.out or args.work_dir / "usage.json"

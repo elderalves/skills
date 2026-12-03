@@ -125,7 +125,7 @@ An escalate-tier Risk flag that the owner has accepted for one Factory ticket. F
 _Avoid_: override, waiver
 
 **Gate decision**:
-The outcome of a Council round under the factory's policy: Implement, Revise or Escalate. It turns on the seats' votes, which follow from their Blockers and non-minor Issues, not on the Plan score.
+The factory policy's recorded outcome for a Plan, authorizing implementation, requiring a Revise, or sending the Plan to the owner. The Gate considers Council votes for reviewed Plans and can authorize an eligible pilot Plan without a Council round.
 _Avoid_: verdict, approval, routing
 
 **Escalation**:
