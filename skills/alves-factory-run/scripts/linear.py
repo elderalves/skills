@@ -7,7 +7,7 @@ LINEAR_ALVES_API_KEY=... line in the factory home's .env (factory_home.py). Ever
     python linear.py get <issue>
     python linear.py create --team <name> --title <t> [--upstream-url <u>] [--upstream-title <t>] [--state <s>] [--project <name>] [--description-file <f>] [--label <l> ...] [--priority <0-4>]
     python linear.py link <issue> --url <u> --title <t>
-    python linear.py update <issue> [--title <t>] [--description-file <f>]
+    python linear.py update <issue> [--title <t>] [--description-file <f>] [--project <name>]
     python linear.py set-state <issue> <state-name>
     python linear.py set-label <issue> <label>          # replaces any label sharing the prefix before ':'
     python linear.py put-doc <issue> --title <t> --file <f>   # creates, or updates the doc with that title
@@ -57,6 +57,16 @@ ISSUE_FIELDS = """
 
 class LinearError(Exception):
     pass
+
+
+def factory_heading(comment):
+    """The first line after the marker of a factory comment, else ''."""
+    if not comment.get("from_factory"):
+        return ""
+    body = (comment.get("body") or "").lstrip()
+    if body.startswith(MARKER):
+        body = body[len(MARKER):].lstrip()
+    return body.split("\n", 1)[0].strip()
 
 
 def api_key(environ=os.environ, env_file=ENV_FILE):
@@ -306,10 +316,12 @@ class Linear:
         self.attach(issue["id"], url, title)
         return self.issue(issue["id"])
 
-    def update(self, ref, title=None, description=None):
-        """Set the title and/or description, leaving every other field as it is."""
+    def update(self, ref, title=None, description=None, project=None):
+        """Set the title, description and/or project, leaving every other field as it is."""
         issue = self.issue(ref)
         payload = {k: v for k, v in (("title", title), ("description", description)) if v is not None}
+        if project is not None:
+            payload["projectId"] = self.project_id(project)
         if payload:
             self.gql("mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) "
                      "{ success } }", {"id": issue["id"], "input": payload})
@@ -493,6 +505,7 @@ def main(argv=None, linear=None):
     p.add_argument("issue")
     p.add_argument("--title")
     p.add_argument("--description-file", type=Path)
+    p.add_argument("--project")
     p = sub.add_parser("set-state")
     p.add_argument("issue")
     p.add_argument("state")
@@ -549,7 +562,7 @@ def main(argv=None, linear=None):
             result = linear.link(args.issue, args.url, args.title)
         elif args.command == "update":
             description = read(args.description_file) if args.description_file else None
-            result = linear.update(args.issue, args.title, description)
+            result = linear.update(args.issue, args.title, description, args.project)
         elif args.command == "set-state":
             result = linear.set_state(args.issue, args.state)
         elif args.command == "set-label":

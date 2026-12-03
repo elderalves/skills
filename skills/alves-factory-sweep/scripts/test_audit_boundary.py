@@ -11,6 +11,12 @@ class AuditBoundary(unittest.TestCase):
             ticket = {"identifier": "ALV-1", "state": state, "labels": [AUDIT_LABEL], "attachment_urls": []}
             self.assertIsNone(sweep.ticket_ref(ticket, {"match": "linear-project:Demo"}))
 
+    def test_audit_in_up_next_team_is_ignored_even_with_upstream_file(self):
+        entry = {"match": "PCS-", "linear_project": "Agile Management",
+                 "upstream": {"type": "jira", "site": "x.atlassian.net", "file": {"project_key": "PCS"}}}
+        ticket = {"identifier": "ALV-1", "state": "Up Next (Team)", "labels": [AUDIT_LABEL], "attachment_urls": []}
+        self.assertIsNone(sweep.ticket_ref(ticket, entry))
+
     def test_prepared_sweep_action_cannot_mutate_ticket_reclassified_as_audit(self):
         class Linear:
             def issue(self, ref):

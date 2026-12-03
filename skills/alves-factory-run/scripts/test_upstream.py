@@ -55,9 +55,10 @@ def hits(*items):
 
 class FakeLinear:
     def __init__(self, title="Add aria label to icon buttons", description="## Problem\nx\n\n## Factory notes\nscore 80",
-                 attachments=(), comments=(), log=None):
+                 attachments=(), comments=(), log=None, labels=("discovered",)):
         self.data = {"id": "u1", "identifier": "ALV-9", "title": title, "description": description,
                      "url": "https://linear.app/alves/issue/ALV-9", "project": {"name": "Explore Frontend"},
+                     "labels": {"nodes": [{"name": label} for label in labels]},
                      "attachments": {"nodes": [{"url": a, "title": a} if isinstance(a, str)
                                                else {"url": a[0], "title": a[1]} for a in attachments]}}
         self.stored = list(comments)
@@ -120,6 +121,13 @@ class Text(unittest.TestCase):
                          "Problem\n\nThe IconButton has no label.\n\nAcceptance criteria\n\n- aria-label set\n"
                          "- tests pass\n\nFound by automated analysis.")
         self.assertEqual(upstream.jira_text(None), "Found by automated analysis.")
+
+    def test_manual_tickets_omit_the_automated_analysis_line(self):
+        text = "## Problem\nThe `IconButton` has no label.\n\n## Factory notes\nprivate"
+        self.assertEqual(upstream.public_part(text, discovered=False), "## Problem\nThe `IconButton` has no label.")
+        self.assertEqual(upstream.public_part(None, discovered=False), "")
+        self.assertEqual(upstream.jira_text(text, discovered=False), "Problem\n\nThe IconButton has no label.")
+        self.assertEqual(upstream.jira_text(None, discovered=False), "")
 
     def test_jql_string_escapes_quotes_and_backslashes(self):
         self.assertEqual(upstream.jql_string('a "b" \\c'), '"a \\"b\\" \\\\c"')
@@ -414,6 +422,159 @@ class FileDiscovered(unittest.TestCase):
         with self.assertRaisesRegex(upstream.UpstreamError, "Since"):
             upstream.file_discovered(linear, upstream.Upstream(jira_entry(), run=runner), "ALV-9", self.NOW)
 
+    def test_prose_mentioning_filing_or_filed_heading_is_ignored(self):
+        since = "2026-11-27T10:00:00+00:00"
+        blocked = {
+            "created_at": "2026-11-27T10:02:00+00:00",
+            "from_factory": True,
+            "body": ("[alves-factory]\n\n## Blocked: File upstream unassigned\n\n"
+                     "Because `## Filing upstream` was already posted, retry will reuse it; "
+                     "no `## Filed upstream` (`- **Ref:** `RTP-99``) exists yet."),
+        }
+        comments = [intent("Old title", since), blocked]
+        self.assertEqual(upstream.filing_intent(comments), ("Old title", since))
+        self.assertIsNone(upstream.filed_ref(comments))
+        up = upstream.Upstream(jira_entry(), run=fake_runner({}))
+        rtp99 = {"url": f"https://{SITE}/browse/RTP-99", "title": "RTP-99"}
+        self.assertIsNone(upstream.factory_link(up, [rtp99], [blocked]))
+
+    def test_acli_calls_pass_extended_timeout(self):
+        timeouts = []
+        base = fake_runner({
+            "acli jira auth status": (0, f"Site: {SITE}"),
+            "acli jira workitem search": (0, "[]"),
+            "acli jira workitem create": (0, json.dumps({"key": "RTP-30"})),
+            "acli jira workitem view RTP-30": (0, json.dumps({"key": "RTP-30", "fields": {"assignee": None}})),
+            "acli jira workitem assign": (0, ""),
+        })
+
+        def timed_runner(args, env=None, cwd=None, timeout=60):
+            timeouts.append((args[:4], timeout))
+            return base(args, env=env, cwd=cwd)
+
+        upstream.file_discovered(FakeLinear(), upstream.Upstream(jira_entry(), run=timed_runner), "ALV-9", self.NOW)
+        self.assertTrue(timeouts)
+        self.assertTrue(all(t == upstream.ACLI_TIMEOUT for _, t in timeouts), timeouts)
+
+    def test_create_timeout_recovers_inline_when_ticket_was_created(self):
+        timeout_msg = "Command '['acli', 'jira', 'workitem', 'create']' timed out after 120 seconds"
+        runner = fake_runner({
+            "acli jira auth status": (0, f"Site: {SITE}"),
+            "acli jira workitem search": [
+                (0, "[]"),
+                (0, json.dumps([{"key": "RTP-31", "fields": {"summary": "Add aria label to icon buttons"}}])),
+            ],
+            "acli jira workitem create": (1, timeout_msg),
+            "acli jira workitem view RTP-31 --fields created": (
+                0, json.dumps({"key": "RTP-31", "fields": {"created": "2026-11-27T12:00:30.000+0000"}}),
+            ),
+            "acli jira workitem view RTP-31 --fields assignee": (
+                0, json.dumps({"key": "RTP-31", "fields": {"assignee": {"displayName": "Lead"}}}),
+            ),
+        })
+        linear = FakeLinear()
+        result = upstream.file_discovered(linear, upstream.Upstream(jira_entry(), run=runner), "ALV-9",
+                                          self.NOW, assign=False)
+        self.assertEqual(result, {
+            "ref": "RTP-31", "url": f"https://{SITE}/browse/RTP-31", "reused": True,
+            "already_linked": False, "assigned": False, "finished": True, "default_assignee": "Lead",
+        })
+        self.assertEqual(linear.updated, [("ALV-9", "RTP-31: Add aria label to icon buttons", None)])
+        self.assertEqual(linear.linked, [("ALV-9", f"https://{SITE}/browse/RTP-31", "RTP-31")])
+        self.assertIn("- **Default assignee:** Lead", linear.posted[-1])
+
+    def test_create_timeout_reraises_when_recovery_finds_nothing_or_errors(self):
+        timeout_msg = "Command '['acli', 'jira', 'workitem', 'create']' timed out after 120 seconds"
+        for second_search in ((0, "[]"), (1, "jira unavailable")):
+            with self.subTest(second_search=second_search):
+                runner = fake_runner({
+                    "acli jira auth status": (0, f"Site: {SITE}"),
+                    "acli jira workitem search": [(0, "[]"), second_search],
+                    "acli jira workitem create": (1, timeout_msg),
+                })
+                with self.assertRaisesRegex(upstream.UpstreamTimeoutError, "timed out after 120 seconds"):
+                    upstream.file_discovered(FakeLinear(), upstream.Upstream(jira_entry(), run=runner), "ALV-9",
+                                             self.NOW, assign=False)
+
+    def test_unassigned_discovered_ticket_skips_assign_and_keeps_closing_line(self):
+        log = []
+        runner = fake_runner({
+            "acli jira auth status": (0, f"Site: {SITE}"),
+            "acli jira workitem search": (0, "[]"),
+            "acli jira workitem create": (0, json.dumps({"key": "RTP-10"})),
+            "acli jira workitem view RTP-10": (0, json.dumps({"key": "RTP-10", "fields": {"assignee": None}})),
+        }, log)
+        linear = FakeLinear(log=log, labels=("discovered",))
+        result = upstream.file_discovered(linear, upstream.Upstream(jira_entry(), run=runner), "ALV-9", self.NOW,
+                                          assign=False)
+        self.assertEqual(result, {"ref": "RTP-10", "url": f"https://{SITE}/browse/RTP-10",
+                                  "reused": False, "already_linked": False, "assigned": False, "finished": True})
+        self.assertNotIn("acli jira workitem assign", [name for _, name in log])
+        self.assertEqual(runner.bodies, ["Problem\n\nx\n\nFound by automated analysis."])
+        self.assertEqual(linear.posted[-1], "## Filed upstream\n\n- **Ref:** `RTP-10`\n- **Assignee:** unassigned (sent to team)")
+
+    def test_unassigned_manual_ticket_omits_closing_line_on_jira_and_github(self):
+        jira_runner = fake_runner({
+            "acli jira auth status": (0, f"Site: {SITE}"),
+            "acli jira workitem search": (0, "[]"),
+            "acli jira workitem create": (0, json.dumps({"key": "RTP-11"})),
+            "acli jira workitem view RTP-11": (0, json.dumps({"key": "RTP-11", "fields": {"assignee": None}})),
+        })
+        linear = FakeLinear(labels=())
+        result = upstream.file_discovered(linear, upstream.Upstream(jira_entry(), run=jira_runner), "ALV-9", self.NOW,
+                                          assign=False)
+        self.assertEqual((result["ref"], result["assigned"]), ("RTP-11", False))
+        self.assertEqual(jira_runner.bodies, ["Problem\n\nx"])
+
+        gh_runner = fake_runner({
+            "gh auth token --hostname github.com --user me": (0, "tok\n"),
+            "gh api user": (0, "me\n"),
+            "gh api repos/acme/widgets/issues": (0, "[]"),
+            "gh issue create": (0, "https://github.com/acme/widgets/issues/15\n"),
+        })
+        linear_gh = FakeLinear(labels=())
+        result_gh = upstream.file_discovered(linear_gh, upstream.Upstream(GITHUB, run=gh_runner), "ALV-9", self.NOW,
+                                             assign=False)
+        self.assertEqual((result_gh["ref"], result_gh["assigned"]), ("github:acme/widgets#15", False))
+        self.assertEqual(gh_runner.bodies, ["## Problem\nx"])
+        self.assertFalse(any(args[:3] == ["gh", "issue", "edit"] for args, _ in gh_runner.calls))
+
+    def test_unassigned_half_done_filing_finishes_without_assigning(self):
+        runner = fake_runner({"acli jira auth status": (0, f"Site: {SITE}")})
+        linear = FakeLinear(comments=[intent("Add aria label to icon buttons", "2026-11-27T10:00:00+00:00")],
+                            attachments=[(f"https://{SITE}/browse/RTP-4", "RTP-4")])
+        result = upstream.file_discovered(linear, upstream.Upstream(jira_entry(), run=runner), "ALV-9", self.NOW,
+                                          assign=False)
+        self.assertEqual(result, {"ref": "RTP-4", "url": f"https://{SITE}/browse/RTP-4", "reused": False,
+                                  "already_linked": True, "assigned": False, "finished": True})
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(linear.updated, [("ALV-9", "RTP-4: Add aria label to icon buttons", None)])
+        self.assertEqual(linear.posted, ["## Filed upstream\n\n- **Ref:** `RTP-4`\n- **Assignee:** unassigned (sent to team)"])
+
+    def test_manual_ticket_with_external_link_is_refused(self):
+        runner = fake_runner({})
+        linear = FakeLinear(labels=(), attachments=[(f"https://{SITE}/browse/RTP-3", "RTP-3")])
+        with self.assertRaisesRegex(upstream.ConfigError, "already tracks Upstream ticket RTP-3"):
+            upstream.file_discovered(linear, upstream.Upstream(jira_entry(), run=runner), "ALV-9", self.NOW,
+                                     assign=False)
+        self.assertEqual(runner.calls, [])
+        self.assertEqual((linear.posted, linear.updated, linear.linked), ([], [], []))
+
+    def test_unassigned_default_assignee_is_reported_without_reassigning(self):
+        runner = fake_runner({
+            "acli jira auth status": (0, f"Site: {SITE}"),
+            "acli jira workitem search": (0, "[]"),
+            "acli jira workitem create": (0, json.dumps({"key": "RTP-12"})),
+            "acli jira workitem view RTP-12": (0, json.dumps({"key": "RTP-12",
+                                                              "fields": {"assignee": {"displayName": "Pat"}}})),
+        })
+        linear = FakeLinear()
+        result = upstream.file_discovered(linear, upstream.Upstream(jira_entry(), run=runner), "ALV-9", self.NOW,
+                                          assign=False)
+        self.assertEqual(result["default_assignee"], "Pat")
+        self.assertFalse(result["assigned"])
+        self.assertEqual(linear.posted[-1], "## Filed upstream\n\n- **Ref:** `RTP-12`\n- **Default assignee:** Pat")
+
 
 class GitHub(unittest.TestCase):
     def runner(self, **responses):
@@ -564,6 +725,31 @@ class Cli(unittest.TestCase):
             self.assertEqual(upstream.main(["search", "--linear-project", "Nope", "--text", "x",
                                             "--config", str(self.config)], linear=FakeLinear(),
                                            run=fake_runner({})), 2)
+
+    def test_cli_file_unassigned_skips_assign(self):
+        runner = fake_runner({
+            "acli jira auth status": (0, f"Site: {SITE}"),
+            "acli jira workitem search": (0, "[]"),
+            "acli jira workitem create": (0, json.dumps({"key": "RTP-20"})),
+            "acli jira workitem view RTP-20": (0, json.dumps({"key": "RTP-20", "fields": {"assignee": None}})),
+        })
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = upstream.main(["file", "ALV-9", "--linear-project", "Explore Frontend", "--unassigned",
+                                  "--config", str(self.config)], linear=FakeLinear(labels=()), run=runner)
+        self.assertEqual(code, 0)
+        parsed = json.loads(out.getvalue())
+        self.assertEqual((parsed["ref"], parsed["assigned"], parsed["finished"]), ("RTP-20", False, True))
+        self.assertFalse(any(args[3:4] == ["assign"] for args, _ in runner.calls))
+
+    def test_cli_file_manual_externally_linked_exits_2(self):
+        linear = FakeLinear(labels=(), attachments=[(f"https://{SITE}/browse/RTP-3", "RTP-3")])
+        err = io.StringIO()
+        with redirect_stderr(err), redirect_stdout(io.StringIO()):
+            code = upstream.main(["file", "ALV-9", "--linear-project", "Explore Frontend", "--unassigned",
+                                  "--config", str(self.config)], linear=linear, run=fake_runner({}))
+        self.assertEqual(code, 2)
+        self.assertIn("RTP-3", err.getvalue())
 
 
 if __name__ == "__main__":

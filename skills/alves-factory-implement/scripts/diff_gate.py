@@ -9,9 +9,11 @@ references/diff-reviewer-brief.md). --council is the seats the pass dispatched: 
 lens in it must have a review, written by that lens's connection and model. The result
 is written to --out (default: diff-review.json next to <reviews-dir>) and printed:
 
-    {"result": "clean" | "fix" | "unresolved" | "incomplete", "pass", "reasons",
+    {"result": "clean" | "fix" | "unresolved" | "incomplete" | "replan" | "owner" | "hold", "pass", "reasons",
      "reviews", "majors", "minors"}
 
+- hold: the diff cites a publication risk that requires resolution before push.
+- replan / owner: the Plan needs a revision or the owner needs to decide.
 - clean: every seat reviewed and no review holds a major finding.
 - fix: a major finding on pass 0; the run fixes it and runs pass 1.
 - unresolved: a major finding on the last pass; the PR stays a draft with it listed.
@@ -23,6 +25,8 @@ review has a problem, 2 when the arguments or the Council are unusable.
 """
 
 import argparse
+import hashlib
+import re
 import json
 import sys
 from pathlib import Path
@@ -34,6 +38,9 @@ import gate  # noqa: E402  (shares the Council loading and seat check)
 MAX_FIX_PASSES = 1
 VERDICTS = {"approve", "changes"}
 SEVERITIES = {"major", "minor"}
+ROUTES = {"repair", "replan", "owner", "hold"}
+PILOT_SEATS = {"requirements", "architecture", "testing-risk"}
+HEAD = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 FINDING_TEXT = ("file", "problem", "evidence", "fix")
 
 
@@ -56,17 +63,19 @@ def load_reviews(reviews_dir):
     return reviews, problems
 
 
-def validate_review(review):
+def validate_review(review, head=None):
     """Return a list of problems with one diff review."""
     if not isinstance(review, dict):
         return ["review is not a JSON object"]
     name = review.get("reviewer", "?")
     problems = []
-    for field in ("provider_instance", "model"):
+    for field in ("reviewer", "provider_instance", "model"):
         if not isinstance(review.get(field), str) or not review[field].strip():
             problems.append(f"{name}: {field} is missing")
-    if review.get("verdict") not in VERDICTS:
+    if not isinstance(review.get("verdict"), str) or review["verdict"] not in VERDICTS:
         problems.append(f"{name}: verdict must be one of {sorted(VERDICTS)}")
+    if head and review.get("head") != head:
+        problems.append(f"{name}: review is for a different commit")
     findings = review.get("findings")
     if not isinstance(findings, list):
         return problems + [f"{name}: findings must be a list"]
@@ -75,8 +84,14 @@ def validate_review(review):
         if not isinstance(finding, dict):
             problems.append(f"{where} is not an object")
             continue
-        if finding.get("severity") not in SEVERITIES:
+        if not isinstance(finding.get("severity"), str) or finding["severity"] not in SEVERITIES:
             problems.append(f"{where}.severity must be one of {sorted(SEVERITIES)}")
+        route = finding.get("route")
+        if (head and finding.get("severity") == "major" and route is None) or (
+            route is not None and (not isinstance(route, str) or route not in ROUTES or
+                                   finding.get("severity") != "major")
+        ):
+            problems.append(f"{where}.route must name a supported major-finding route")
         for field in FINDING_TEXT:
             if not isinstance(finding.get(field), str) or not finding[field].strip():
                 problems.append(f"{where}.{field} is missing")
@@ -95,28 +110,72 @@ def validate_review(review):
     return problems
 
 
-def evaluate(reviews, council, pass_number, load_problems=()):
-    """Return the pass's result record."""
+def exposure_id(finding):
+    payload = json.dumps(finding, sort_keys=True, ensure_ascii=True)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def evaluate(reviews, council, pass_number, load_problems=(), head=None, adjudication=None):
+    """Return the pass's result record. A valid exposure finding takes precedence."""
     problems = list(load_problems)
+    if head and set(council) != PILOT_SEATS:
+        problems.append("commit-bound Diff review requires all three configured seats")
+    valid = []
     for review in reviews:
-        problems.extend(validate_review(review))
+        review_problems = validate_review(review, head)
+        problems.extend(review_problems)
+        if not review_problems:
+            valid.append(review)
 
     def record(result, reasons, summaries=(), majors=(), minors=()):
-        return {"result": result, "pass": pass_number, "reasons": reasons,
-                "reviews": list(summaries), "majors": list(majors), "minors": list(minors)}
+        receipt = {"result": result, "pass": pass_number, "reasons": reasons,
+                   "reviews": list(summaries), "majors": list(majors), "minors": list(minors)}
+        if head:
+            receipt["head"] = head
+        if cleared:
+            receipt["cleared_exposure"] = sorted(expected)
+        return receipt
 
-    if problems:
-        return record("incomplete", problems)
-    mismatches = gate.council_mismatches(reviews, council)
-    reviewed = {r["reviewer"] for r in reviews}
+    exposure = []
+    for review in valid:
+        if gate.council_mismatches([review], council):
+            continue
+        for finding in review["findings"]:
+            if finding.get("route") == "hold":
+                finding = {**finding, "reviewer": review["reviewer"]}
+                exposure.append({**finding, "id": exposure_id(finding)})
+    expected = {finding["id"] for finding in exposure}
+    cleared = False
+    if exposure and head and isinstance(adjudication, dict) and adjudication.get("head") == head:
+        # The recheck is a separate dispatch and must be attributable to a different seat.
+        reporter_names = {finding["reviewer"] for finding in exposure}
+        reviewer = adjudication.get("reviewer")
+        if (isinstance(reviewer, str) and reviewer in council and reviewer not in reporter_names
+                and all(isinstance(adjudication.get(field), str) for field in ("provider_instance", "model"))):
+            verdicts = adjudication.get("findings")
+            cleared = (
+                not gate.council_mismatches([adjudication], council)
+                and isinstance(verdicts, dict) and set(verdicts) == expected
+                and all(isinstance(item, dict) and item.get("result") == "dismissed"
+                        and isinstance(item.get("evidence"), str) and item["evidence"].strip()
+                        for item in verdicts.values())
+            )
+    if exposure and not cleared:
+        return record("hold", ["a reviewer cited an exposure risk during publication"], majors=exposure)
+
+    mismatches = gate.council_mismatches(valid, council)
+    reviewed = {r.get("reviewer") for r in valid}
     missing = [f"{lens}: no review" for lens in council if lens not in reviewed]
-    if mismatches or missing:
-        return record("incomplete", missing + mismatches)
+    if len(reviewed) != len(valid):
+        problems.append("a Council seat reviewed more than once")
+    if problems or mismatches or missing:
+        return record("incomplete", problems + missing + mismatches)
 
     summaries, majors, minors = [], [], []
     for review in reviews:
         name = review["reviewer"]
-        mine = [{"reviewer": name, **f} for f in review["findings"]]
+        mine = [{**f, "reviewer": name} for f in review["findings"]
+                if f.get("route") != "hold" or not cleared]
         summaries.append({
             "reviewer": name,
             "provider_instance": review["provider_instance"],
@@ -132,6 +191,11 @@ def evaluate(reviews, council, pass_number, load_problems=()):
         return record("clean", [f"{len(reviews)} reviews, no major finding"], summaries, majors, minors)
     reasons = [f"{f['reviewer']}: {f['problem']} ({f['file']}"
                + (f":{f['line']})" if f.get("line") else ")") for f in majors]
+    routes = {f.get("route") for f in majors}
+    if "owner" in routes:
+        return record("owner", reasons, summaries, majors, minors)
+    if "replan" in routes:
+        return record("replan", reasons, summaries, majors, minors)
     if pass_number < MAX_FIX_PASSES:
         return record("fix", reasons, summaries, majors, minors)
     return record("unresolved", reasons, summaries, majors, minors)
@@ -143,16 +207,22 @@ def main(argv=None):
     parser.add_argument("--council", type=Path, help="the seats this pass dispatched; required unless --check")
     parser.add_argument("--pass", type=int, dest="pass_number", help="0 for the first pass, 1 after the fix")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--head", help="bind all reviews and the decision to this commit")
+    parser.add_argument("--adjudication", type=Path, help="one independent recheck of publication findings")
     parser.add_argument("--check", action="store_true",
                         help="only validate the reviews: print each problem, exit 1 when there is any")
     args = parser.parse_args(argv)
 
     if not args.reviews_dir.is_dir():
         parser.error(f"{args.reviews_dir} is not a directory")
+    if args.head and not HEAD.fullmatch(args.head):
+        parser.error("--head must be a full commit hash")
+    if args.adjudication and not args.head:
+        parser.error("--adjudication requires --head")
     reviews, problems = load_reviews(args.reviews_dir)
     if args.check:
         for review in reviews:
-            problems.extend(validate_review(review))
+            problems.extend(validate_review(review, args.head))
         print("\n".join(problems) or "ok")
         return 1 if problems else 0
 
@@ -162,11 +232,12 @@ def main(argv=None):
         parser.error("--pass must be 0 or more")
     try:
         council = gate.load_council(args.council)
-    except gate.PolicyError as error:
+        adjudication = read_json(args.adjudication) if args.adjudication else None
+    except (gate.PolicyError, OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
 
-    result = evaluate(reviews, council, args.pass_number, problems)
+    result = evaluate(reviews, council, args.pass_number, problems, args.head, adjudication)
     out = args.out or args.reviews_dir.resolve().parent / "diff-review.json"
     out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({k: result[k] for k in ("result", "pass", "reasons")}, indent=2))

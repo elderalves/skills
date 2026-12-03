@@ -30,6 +30,7 @@ DELIVERED_STATUSES = ("Ready For Deploy", "Done")
 PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/\d+")
 ORIGIN = re.compile(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
 DECISION_HEADING = "## Needs your decision"
+DECISION_HEADING_LINE = re.compile(rf"^{re.escape(DECISION_HEADING)}[ \t]*$", re.MULTILINE)
 
 
 # Atlassian Document Format to Markdown-ish text: keep text, lists, tables and links.
@@ -111,9 +112,11 @@ def adf_text(value):
 
 def decision_questions(body):
     """An escalation comment's Needs-your-decision lines, without the closing instructions."""
-    if DECISION_HEADING not in body:
+    text = (body or "").replace("\r\n", "\n")
+    match = DECISION_HEADING_LINE.search(text)
+    if not match:
         return None
-    section = body.split(DECISION_HEADING, 1)[1].split("**To continue:**", 1)[0]
+    section = text[match.end():].split("**To continue:**", 1)[0]
     return [line for line in section.strip().splitlines()]
 
 

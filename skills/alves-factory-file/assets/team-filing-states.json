@@ -1,0 +1,16 @@
+[
+  {
+    "name": "Up Next (Team)",
+    "type": "unstarted",
+    "color": "#26b5ce",
+    "after": "Backlog",
+    "description": "Trigger: file this ticket unassigned on the project's Upstream tracker for the team (alves-factory-file). Set by the owner."
+  },
+  {
+    "name": "Sent to Team",
+    "type": "completed",
+    "color": "#4cb782",
+    "after": "Design Done",
+    "description": "Filed unassigned on the project's Upstream tracker for the team. Reopened by triage if later assigned back to the owner."
+  }
+]

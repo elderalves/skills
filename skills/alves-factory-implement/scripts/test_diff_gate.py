@@ -151,5 +151,53 @@ class Main(unittest.TestCase):
         self.assertIn("cannot read council", err)
 
 
+class CommitBoundReview(unittest.TestCase):
+    head = "a" * 40
+
+    def setUp(self):
+        self.council = {
+            name: {"target": {"providerInstanceId": name, "model": "model"}}
+            for name in ("requirements", "architecture", "testing-risk")
+        }
+
+    def reviewer(self, name, route=None, head=None):
+        findings = [{"file": "src/widget.css", "problem": "missing criterion", "line": 3,
+                     "evidence": "ticket criterion 2", "fix": "review the criterion",
+                     "severity": "major", "route": route}] if route else []
+        return {"reviewer": name, "provider_instance": name, "model": "model",
+                "verdict": "changes" if findings else "approve", "head": head or self.head,
+                "findings": findings}
+
+    def test_routes_and_stale_head(self):
+        others = [self.reviewer("architecture"), self.reviewer("testing-risk")]
+        for route, result in [("replan", "replan"), ("owner", "owner"), ("repair", "fix")]:
+            with self.subTest(route=route):
+                decision = diff_gate.evaluate([self.reviewer("requirements", route), *others],
+                                              self.council, 0, head=self.head)
+                self.assertEqual((decision["result"], decision["head"]), (result, self.head))
+        decision = diff_gate.evaluate([self.reviewer("requirements", head="b" * 40), *others],
+                                      self.council, 0, head=self.head)
+        self.assertEqual(decision["result"], "incomplete")
+
+    def test_a_smaller_council_cannot_clear_an_enrolled_commit(self):
+        reduced = {"requirements": self.council["requirements"]}
+        decision = diff_gate.evaluate([self.reviewer("requirements")], reduced, 0, head=self.head)
+        self.assertEqual(decision["result"], "incomplete")
+
+    def test_valid_exposure_takes_precedence_and_needs_an_independent_recheck(self):
+        review = self.reviewer("requirements", "hold")
+        missing_seat = diff_gate.evaluate([review], self.council, 0, head=self.head)
+        self.assertEqual(missing_seat["result"], "hold")
+        all_reviews = [review, self.reviewer("architecture"), self.reviewer("testing-risk")]
+        exposure = missing_seat["majors"][0]["id"]
+        adjudication = self.reviewer("architecture")
+        adjudication["findings"] = {exposure: {"result": "dismissed", "evidence": "checked the cited file"}}
+        cleared = diff_gate.evaluate(all_reviews, self.council, 0, head=self.head, adjudication=adjudication)
+        self.assertEqual((cleared["result"], cleared["cleared_exposure"]), ("clean", [exposure]))
+        adjudication["head"] = "b" * 40
+        held = diff_gate.evaluate(all_reviews, self.council, 0, head=self.head, adjudication=adjudication)
+        self.assertEqual(held["result"], "hold")
+
+
 if __name__ == "__main__":
     unittest.main()
