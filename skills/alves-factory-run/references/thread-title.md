@@ -29,6 +29,7 @@ Rename twice:
 | Promotion (`--promote`) | `promote RTP-412 …` | `PR #57 ready`, `back to In Review`, `skipped` |
 | Triage (`alves-factory-triage`) | `triage RTP-412 …` | `Work`, `Unsure`, `Not work`, `skipped` (a Factory ticket already exists), `failed` |
 | Discovery (`alves-factory-discover`) | `discover Gerador de Escala · testing …` | `filed 2`, `quiet` (nothing filed), `backlog full` (no room in Backlog), `failed` |
+| Team filing (`alves-factory-file`) | `file ALV-12 …` | `Sent to Team`, `Blocked`, `skipped` (not in `Up Next (Team)` or Audit ticket); runs in one shared `freshSession` thread, so its title shows the latest filing run |
 
 The **sweep** runs in one thread per prefix, so its title shows the latest pass and its start time (the runner's local time, 24-hour clock):
 

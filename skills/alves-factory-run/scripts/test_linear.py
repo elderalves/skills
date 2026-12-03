@@ -134,6 +134,13 @@ class LinearTests(unittest.TestCase):
         Linear(fake).update("ALV-9", title="RTP-1: Add labels")
         self.assertEqual(fake.called("issueUpdate")[0]["input"], {"title": "RTP-1: Add labels"})
 
+    def test_update_can_move_issue_to_another_project(self):
+        fake = Fake({"projects(": {"projects": {"nodes": [{"id": "p2", "name": "AgileKit"}]}},
+                     "issueUpdate": {"issueUpdate": {"success": True}},
+                     "issue(id": {"issue": issue(id="i9", identifier="ALV-9")}})
+        Linear(fake).update("ALV-9", project="AgileKit")
+        self.assertEqual(fake.called("issueUpdate")[0]["input"], {"projectId": "p2"})
+
     def test_cli_create_without_upstream_url(self):
         fake_linear = Linear(self.labels_fake())
         argv = ["create", "--team", "Alves", "--title", "t", "--label", "discovered", "--priority", "3"]
@@ -193,6 +200,21 @@ class LinearTests(unittest.TestCase):
         fake = Fake({"comments(": {"issue": {"comments": {"nodes": nodes}}}, "issue(id": {"issue": issue()}})
         result = Linear(fake).comments("ALV-1", since="2026-01-01")
         self.assertEqual([(c["id"], c["from_factory"]) for c in result], [("1", True), ("2", False)])
+
+    def test_factory_heading_reads_first_line_after_marker_only(self):
+        self.assertEqual(
+            linear_mod.factory_heading({"from_factory": True, "body": f"{MARKER}\r\n\r\n## Filing upstream\r\n- **Title:** t"}),
+            "## Filing upstream",
+        )
+        self.assertEqual(
+            linear_mod.factory_heading({"from_factory": True, "body": f"{MARKER}\n\n## Blocked\n\nBecause `## Filing upstream` ran."}),
+            "## Blocked",
+        )
+        self.assertEqual(
+            linear_mod.factory_heading({"from_factory": False, "body": f"{MARKER}\n\n## Filing upstream"}),
+            "",
+        )
+        self.assertEqual(linear_mod.factory_heading({"from_factory": True, "body": ""}), "")
 
     def test_missing_state_is_an_error(self):
         fake = Fake({"workflowStates": {"workflowStates": {"nodes": []}}, "issue(id": {"issue": issue()}})

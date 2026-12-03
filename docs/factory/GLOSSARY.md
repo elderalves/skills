@@ -17,7 +17,7 @@ A Factory ticket recording a requested UX audit's execution, publication and fee
 _Avoid_: Discovered ticket (for the audit itself), implementation ticket
 
 **Upstream tracker**:
-The project's own ticket tracker, which the factory does not control and touches only to read the work, to file a Discovered ticket the owner approved, and to report its conclusion.
+The project's own ticket tracker, which the factory does not control and touches only to read the work, to file an Upstream ticket the owner approved for the factory or sent to the team, and to report its conclusion.
 _Avoid_: real tracker, client tracker, ticket source, source tracker
 
 **Upstream ticket**:
@@ -35,8 +35,12 @@ A scheduled pass over one repo, through one Lens, that looks for improvements wo
 _Avoid_: improvement engine, scan, audit
 
 **Discovered ticket**:
-A Factory ticket filed in Backlog from Discovery or a requested UX review, before any Upstream ticket exists. Once the owner moves it to Ready it is an ordinary Factory ticket, and the factory files its Upstream ticket when the project has an Upstream tracker; once the owner cancels it, it stays as the record that later proposals must respect.
+A Factory ticket filed in Backlog from Discovery or a requested UX review, before any Upstream ticket exists. Moving it to Ready approves it for factory work (and files its Upstream ticket when the project has an Upstream tracker), moving it to Up Next saves it for later, moving it to Up Next (Team) triggers Team filing, and canceling it keeps the record that later proposals must respect.
 _Avoid_: proposal, suggestion, finding, improvement ticket
+
+**Team filing**:
+Filing a Factory ticket on the project's Upstream tracker unassigned for the project team to act on, without factory planning or implementation.
+_Avoid_: handoff, sync, upstream push
 
 **Lens**:
 The one engineering angle a Discovery pass looks through, such as testing or accessibility, taken in turn from the repo's list.

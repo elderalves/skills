@@ -15,7 +15,7 @@ The Factory ticket on Linear is the factory's only durable record (ADR `docs/fac
 
 ### Discovered ticket
 
-A Factory ticket that Discovery (`alves-factory-discover`) filed in Backlog, proposing work nobody asked for. The owner approves it by moving it to Ready, rejects it by moving it to Canceled (an optional comment says why), or leaves it in Backlog.
+A Factory ticket that Discovery (`alves-factory-discover`) filed in Backlog, proposing work nobody asked for. The owner approves it for the factory by moving it to Ready, saves it for later in Up Next, triggers Team filing by moving it to Up Next (Team), rejects it by moving it to Canceled (an optional comment says why), or leaves it in Backlog.
 
 - **Title:** the bare title, with no ref: it has no Upstream ticket yet. When the planning run files it upstream, it renames it `<upstream-ref>: <title>` and attaches the Upstream link; a Discovered ticket of a Native project keeps its title.
 - **Labels:** `discovered`, plus `quick-win` when the band is High and the Effort is `S`.
@@ -66,7 +66,9 @@ The team's statuses, by exact name, and who sets each:
 
 | Status | Set by | Meaning |
 |---|---|---|
-| Backlog | owner, or triage | not ready for the factory; triage parks an **unsure** ticket here |
+| Backlog | owner, or triage | not ready for the factory; triage parks an **unsure** ticket here; Discovery's `max_open` counts `discovered` tickets here |
+| Up Next | owner | saved from Backlog for later without starting factory work yet (excluded from Discovery's `max_open` Backlog cap and the sweep) |
+| **Up Next (Team)** | owner | trigger: file the ticket unassigned on the project's Upstream tracker for the team (`alves-factory-file`, ADR 0020) |
 | **Ready** | owner | trigger: start (or restart) a planning run |
 | Planning | planning run | the planner owns the ticket |
 | Plan Review | planning run | a Council round is running |
@@ -85,6 +87,7 @@ The team's statuses, by exact name, and who sets each:
 | **Refining** | owner | trigger: refine the selected design (`alves-factory-design-refine`, build step 4) |
 | Awaiting Design Approval | Refinement run | waiting on the owner's Design approval: **Ready** plans from the Design handoff, **Design Done** stops at the design |
 | Design Done | owner | design approved and handed off; planning can start from the handoff later |
+| Sent to Team | `alves-factory-file` | filed unassigned on the project's Upstream tracker for the team; reopened by triage if later assigned back to the owner |
 
 **Ownership:** a run that finds its ticket in Planning, Plan Review or In Progress exits without acting: another run owns it. A run that crashed leaves its status behind. The **sweep** (`alves-factory-sweep`) finds it once no factory comment has come for the stale limit, and moves it back to Ready (or Plan Approved) to start a new run; a ticket that stalls again right after that restart goes to Blocked, and the owner moves it back by hand. The sweep's comments are factory comments whose heading starts `## Sweep:`.
 
@@ -189,7 +192,7 @@ Moving it to **Plan Approved** is refused while it carries `gate:unreviewed`.
 - **Since:** <ISO time>
 ```
 
-**Filed comment**, posted by `upstream.py file` as its last write, once the Factory ticket is renamed and linked and the Upstream ticket assigned (or left with whoever holds it). It records that the filing is finished: a later planning run of the ticket makes no Upstream call at all.
+**Filed comment**, posted by `upstream.py file` as its last write, once the Factory ticket is renamed and linked and the Upstream ticket assigned (or left unassigned for Team filing, or left with whoever holds it). It records that the filing is finished: a later run of the ticket makes no Upstream call at all.
 
 ```markdown
 [alves-factory]
@@ -197,6 +200,7 @@ Moving it to **Plan Approved** is refused while it carries `gate:unreviewed`.
 ## Filed upstream
 
 - **Ref:** `<upstream ref>`
+- **Assignee:** unassigned (sent to team)   # only with --unassigned when Jira gave no default assignee
 - **Default assignee:** <name, only when Jira gave the new ticket one>
 ```
 

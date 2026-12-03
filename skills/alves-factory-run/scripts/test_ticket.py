@@ -150,6 +150,12 @@ class ReadJira(unittest.TestCase):
                       answers)
         self.assertNotIn("To continue", answers)
 
+    def test_decision_questions_ignores_inline_heading_mention(self):
+        prose = "[alves-factory]\n\n## Blocked\n\nFailed while rendering `## Needs your decision` for the owner."
+        self.assertIsNone(ticket.decision_questions(prose))
+        crlf = "[alves-factory]\r\n\r\n## Needs your decision\r\n\r\n❓ **Q1**: Ship?\r\n\r\n**To continue:** reply"
+        self.assertEqual(ticket.decision_questions(crlf), ["❓ **Q1**: Ship?"])
+
 
 class Adf(unittest.TestCase):
     def test_lists_headings_links_and_code(self):

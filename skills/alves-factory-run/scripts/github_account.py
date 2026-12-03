@@ -34,10 +34,10 @@ PIN_KEY = "alves-factory.githubaccount"
 TOKEN_VARS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 
 
-def run(args, env=None, cwd=None):
+def run(args, env=None, cwd=None, timeout=60):
     """Return (exit code, stdout). Never raises for a failing command."""
     try:
-        done = subprocess.run(args, capture_output=True, text=True, env=env, cwd=cwd, timeout=60)
+        done = subprocess.run(args, capture_output=True, text=True, env=env, cwd=cwd, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as error:
         return 1, str(error)
     return done.returncode, done.stdout + done.stderr

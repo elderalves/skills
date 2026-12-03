@@ -63,9 +63,15 @@ DEFAULT_LIMITS = {
 }
 NATIVE = "linear-project:"
 DISCOVERED = "discovered"
+TEAM_FILE_TRIGGER = "Up Next (Team)"
+SENT_TO_TEAM = "Sent to Team"
 PLANNING = {"Planning", "Plan Review"}
 IMPLEMENTING = {"In Progress"}
-TRIGGERS = {"Ready": "alves-factory-run", "Plan Approved": "alves-factory-implement"}
+TRIGGERS = {
+    "Ready": "alves-factory-run",
+    "Plan Approved": "alves-factory-implement",
+    TEAM_FILE_TRIGGER: "alves-factory-file",
+}
 REVIEW = {"In Review", "Team Review"}
 SWEPT_STATES = sorted(PLANNING | IMPLEMENTING | set(TRIGGERS) | REVIEW)
 RESTART_TO = {**{s: "Ready" for s in PLANNING}, **{s: "Plan Approved" for s in IMPLEMENTING}}
@@ -99,6 +105,11 @@ def ref_from_url(url):
     return None
 
 
+def can_file_upstream(entry):
+    upstream = entry.get("upstream") or {}
+    return upstream.get("type") in ("jira", "github") and isinstance(upstream.get("file"), dict)
+
+
 def ticket_ref(ticket, entry):
     """The ticket's upstream ref when it belongs to entry, else None.
 
@@ -106,14 +117,23 @@ def ticket_ref(ticket, entry):
     ticket belongs to the entry that owns its Linear project's Discovered tickets (select stamps
     `owns_discovered`); its ref is the one of the Upstream link the factory made
     (upstream.factory_link), and until there is one, its Linear identifier. A link the owner
-    attached for context is never its Upstream link."""
+    attached for context is never its Upstream link. In Up Next (Team), only unlinked non-Audit
+    tickets (Discovered or manually created) for an entry with `upstream.file` are swept."""
     if is_audit(ticket):
         return None
     match = entry["match"]
+    is_discovered = DISCOVERED in (label.lower() for label in ticket.get("labels", []))
+    if ticket.get("state") == TEAM_FILE_TRIGGER:
+        if match.startswith(NATIVE) or not can_file_upstream(entry) or not entry.get("owns_discovered", True):
+            return None
+        if is_discovered:
+            return None if discovered_ref(ticket, entry) else ticket["identifier"]
+        linked = list(filter(None, map(ref_from_url, ticket["attachment_urls"])))
+        return None if linked else ticket["identifier"]
     if match.startswith(NATIVE):
         linked = list(filter(None, map(ref_from_url, ticket["attachment_urls"])))
         return None if linked else ticket["identifier"]
-    if DISCOVERED in (label.lower() for label in ticket.get("labels", [])):
+    if is_discovered:
         if not entry.get("owns_discovered", True):
             return None
         return discovered_ref(ticket, entry) or ticket["identifier"]
@@ -148,10 +168,7 @@ def parse_time(value):
 
 def factory_heading(comment):
     """The first line after the marker of a factory comment, else ''."""
-    if not comment["from_factory"]:
-        return ""
-    body = comment["body"].lstrip()[len(linear_mod.MARKER):].lstrip()
-    return body.split("\n", 1)[0].strip()
+    return linear_mod.factory_heading(comment)
 
 
 def hours(delta):
@@ -429,8 +446,9 @@ def gather(entries, team, limits, linear, runner=github_account.run, triage_root
                 upstream.append({
                     "ref": ref,
                     "triage": triage_decision(ref, triage_root),
-                    "has_factory_ticket": any(not is_audit(issue) for issue in
-                                              linear.find_by_url(f"https://{site}/browse/{ref}")),
+                    "has_factory_ticket": any(
+                        not is_audit(issue) and (issue.get("state") or {}).get("name") != SENT_TO_TEAM
+                        for issue in linear.find_by_url(f"https://{site}/browse/{ref}")),
                 })
         projects.append({"match": entry["match"], "tickets": tickets, "upstream": upstream})
     return projects, notes

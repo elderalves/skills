@@ -136,6 +136,73 @@ class Discovered(unittest.TestCase):
         self.assertEqual((result["actions"], result["deferred"]), ([], []))
 
 
+class TeamFiling(unittest.TestCase):
+    """Up Next (Team) trigger recovery and Sent to Team boomerang triage (ADR 0020)."""
+
+    FILEABLE_JIRA = {**JIRA, "upstream": {**JIRA["upstream"], "file": {"project_key": "PCS"}}}
+    FILEABLE_GH = {"match": "github:acme/widgets#", "repo": "C:/g",
+                   "upstream": {"type": "github", "file": {}}, "linear_project": "Widgets"}
+
+    def sweep_entry(self, entry, *tickets, find_by_url_map=None, jira_keys=()):
+        class Linear(FakeLinear):
+            def find_by_url(self, url):
+                if find_by_url_map is not None:
+                    return list(find_by_url_map.get(url, ()))
+                return super().find_by_url(url)
+
+        runner = fake_runner({
+            "acli jira auth status": (0, "Site: x.atlassian.net"),
+            "acli jira workitem search": (0, json.dumps([{"key": k} for k in jira_keys])),
+        })
+        [project], notes = sweep.gather([entry], "Alves", LIMITS, Linear(tickets), runner, Path(tempfile.mkdtemp()))
+        self.assertEqual(notes, [])
+        return sweep.decide([project], NOW, LIMITS)
+
+    def test_unlinked_discovered_and_manual_tickets_in_up_next_team_are_retriggered(self):
+        for labels in (("discovered",), ()):
+            with self.subTest(labels=labels):
+                t = Discovered.unlinked("Up Next (Team)", "2026-11-26T11:00:00Z", labels=labels, identifier="ALV-10")
+                [action] = self.sweep_entry(self.FILEABLE_GH, t)["actions"]
+                self.assertEqual((action["kind"], action["ticket"], action["via_status"], action["to_status"]),
+                                 ("retrigger", "ALV-10", "Backlog", "Up Next (Team)"))
+
+    def test_up_next_team_blocks_after_repeat_dropped_trigger(self):
+        again = comment("2026-11-26T11:00:00Z",
+                        sweep.retrigger_comment("Up Next (Team)", sweep.timedelta(minutes=40)))
+        t = {**Discovered.unlinked("Up Next (Team)", "2026-11-26T11:00:00Z", labels=(), identifier="ALV-11"),
+             "comments": [again]}
+        [action] = self.sweep_entry(self.FILEABLE_GH, t)["actions"]
+        self.assertEqual((action["kind"], action["to_status"]), ("block", "Blocked"))
+
+    def test_already_linked_tickets_in_up_next_team_are_ignored(self):
+        manual_linked = ticket("Up Next (Team)", entered="2026-11-26T11:00:00Z", ref="PCS-3", identifier="ALV-12")
+        del manual_linked["ref"]
+        filed_disc = {**ticket("Up Next (Team)", entered="2026-11-26T11:00:00Z", identifier="ALV-13"),
+                      **discovered([("PCS-7", "PCS-7")], [FILED_PCS_7], identifier="ALV-13")}
+        del filed_disc["ref"]
+        result = self.sweep_entry(self.FILEABLE_JIRA, manual_linked, filed_disc)
+        self.assertEqual((result["actions"], result["deferred"]), ([], []))
+
+    def test_up_next_team_without_upstream_file_or_on_native_is_ignored(self):
+        t = Discovered.unlinked("Up Next (Team)", "2026-11-26T11:00:00Z", labels=(), identifier="ALV-14")
+        self.assertEqual(self.sweep_entry(JIRA, t)["actions"], [])
+        self.assertEqual(self.sweep_entry(NATIVE, t)["actions"], [])
+
+    def test_boomerang_sent_to_team_ticket_does_not_suppress_triage(self):
+        url_sent = "https://x.atlassian.net/browse/PCS-9"
+        url_active = "https://x.atlassian.net/browse/PCS-10"
+        result = self.sweep_entry(
+            self.FILEABLE_JIRA,
+            jira_keys=["PCS-9", "PCS-10"],
+            find_by_url_map={
+                url_sent: [{"identifier": "ALV-50", "state": {"name": "Sent to Team"}}],
+                url_active: [{"identifier": "ALV-51", "state": {"name": "Ready"}}],
+            },
+        )
+        self.assertEqual((result["start"]["kind"], result["start"]["argument"]), ("start-triage", "PCS-9"))
+        self.assertEqual(result["deferred"], [])
+
+
 class StuckRuns(unittest.TestCase):
     def test_a_live_planning_run_is_left_alone(self):
         t = ticket("Plan Review", entered="2026-11-26T08:00:00Z", comments=[comment("2026-11-26T10:30:00Z", "## Council round 0")])

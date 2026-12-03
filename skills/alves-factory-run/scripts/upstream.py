@@ -1,30 +1,35 @@
-"""File an approved Discovered ticket on its Upstream tracker exactly once, and search that tracker.
+"""File a Factory ticket on its Upstream tracker exactly once, and search that tracker.
 
-    python upstream.py file <factory-ticket> --linear-project <name> [--account <gh-account>] [--config FILE]
+    python upstream.py file <factory-ticket> --linear-project <name> [--unassigned] [--account <gh-account>] [--config FILE]
     python upstream.py search --linear-project <name> --text <words> [--account <gh-account>] [--config FILE]
 
 The Linear project selects the projects.json entry (project.py --linear-project). Its
 `upstream.type` must be `jira` or `github` (references/trackers.md, **Filing a Discovered ticket**).
 
 `file` needs the entry's `upstream.file` object, the owner's opt-in (exit 2 without it; `search`
-only reads and runs without it). It follows ADR 0009, and a restart repeats it safely:
+only reads and runs without it). It follows ADR 0009 (and ADR 0020 with `--unassigned`), and a
+restart repeats it safely:
 1. Only a link the factory made is the Upstream link: an attachment to this tracker whose ref is
    the one the latest factory `## Filed upstream` comment names, or, while a filing is half done
-   (a factory `## Filing upstream` comment exists), one titled exactly the ref of its URL. Other
-   links, such as one the owner attached for context, are ignored.
+   (a factory `## Filing upstream` comment exists), one titled exactly the ref of its URL. On a
+   `discovered` ticket other links, such as one the owner attached for context, are ignored; on a
+   non-`discovered` ticket an existing attachment to this tracker stops with exit 2 (it already
+   tracks an external Upstream ticket).
    - Linked and recorded as filed: nothing to do; no tracker command runs.
    - Linked but not recorded: a run died after linking. The Factory ticket is renamed
      `<ref>: <title>` when its title lacks the ref, the Upstream ticket is assigned to the owner
-     when nobody holds it (never reassigned), and `## Filed upstream` is posted.
+     when nobody holds it (skipped with `--unassigned`), and `## Filed upstream` is posted.
 2. The latest factory comment headed `## Filing upstream` holds the filing intent (its Title and
    Since lines); with none, one is posted naming the ticket's title and the current time.
 3. A ticket the owner reported with that exact title, created at or after Since less
    CLOCK_SKEW (in UTC), is reused (GitHub: read from the REST issue listing, never the lagging
    search index); otherwise one is created **unassigned**: summary = the title, body = the
-   description up to the `## Factory notes` line, then the closing line (GitHub: Markdown;
-   Jira: plain text, see jira_text). No Factory URL, factory label or score goes upstream.
+   description up to the `## Factory notes` line, then the closing line on `discovered` tickets
+   (GitHub: Markdown; Jira: plain text, see jira_text). No Factory URL, factory label or score
+   goes upstream.
 4. The Factory ticket is renamed `<ref>: <title>`, then linked to it (later stages key on the link).
-5. Only then is the Upstream ticket assigned to the owner; a reused one only when nobody holds it.
+5. Unless `--unassigned` is set, the Upstream ticket is assigned to the owner; a reused one only
+   when nobody holds it.
 6. Last, a factory comment `## Filed upstream` records the ref (and any default assignee), so
    later runs never touch the Upstream ticket again.
 
@@ -41,6 +46,7 @@ Exit 1 on a tool or Linear error, 2 on unusable config or arguments, with `error
 """
 
 import argparse
+import inspect
 import json
 import os
 import re
@@ -74,14 +80,28 @@ SEARCH_BOOLEANS = re.compile(r"\b(AND|OR|NOT)\b")
 # "before" Since still counts, so a fast runner clock cannot hide the ticket it just created.
 # The exact title and the owner as reporter keep the wider window safe.
 CLOCK_SKEW = timedelta(minutes=10)
+ACLI_TIMEOUT = 120
+TIMEOUT_MESSAGE = re.compile(r"\btimed out after \d+(?:\.\d+)? seconds\b")
 
 
 class UpstreamError(Exception):
     pass
 
 
+class UpstreamTimeoutError(UpstreamError):
+    """An Upstream tracker command timed out."""
+
+
 class ConfigError(UpstreamError):
     """The entry cannot be filed upstream: exit 2, not a tool failure."""
+
+
+def _supports_timeout(runner):
+    try:
+        params = inspect.signature(runner).parameters
+    except (TypeError, ValueError):
+        return False
+    return "timeout" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
 
 
 # Text
@@ -96,16 +116,18 @@ def public_text(description):
     return text
 
 
-def public_part(description):
-    """The public text as Markdown, then the closing line: the GitHub body."""
+def public_part(description, discovered=True):
+    """The public text as Markdown, then the closing line for Discovered tickets: the GitHub body."""
     text = public_text(description)
+    if not discovered:
+        return text
     return f"{text}\n\n{CLOSING_LINE}" if text else CLOSING_LINE
 
 
-def jira_text(description):
+def jira_text(description, discovered=True):
     """The public text as plain text, since acli files the body as text, not Markdown: a heading
     line becomes its text followed by a blank line, `- ` bullets stay, inline code loses its
-    backticks, and the closing line is `Found by automated analysis.`."""
+    backticks, and Discovered tickets end with `Found by automated analysis.`."""
     out = []
     for line in public_text(description).split("\n"):
         heading = HEADING_LINE.match(line)
@@ -114,6 +136,8 @@ def jira_text(description):
         elif line.strip() or (out and out[-1] != ""):
             out.append(INLINE_CODE.sub(r"\1", line))
     text = "\n".join(out).strip()
+    if not discovered:
+        return text
     return f"{text}\n\n{PLAIN_CLOSING_LINE}" if text else PLAIN_CLOSING_LINE
 
 
@@ -178,15 +202,23 @@ class Upstream:
 
     # Running commands
 
-    def call(self, what, args, env=None):
-        code, out = self.run(args, env=env)
+    def _run(self, args, env=None, timeout=None):
+        if timeout is not None and _supports_timeout(self.run):
+            return self.run(args, env=env, timeout=timeout)
+        return self.run(args, env=env)
+
+    def call(self, what, args, env=None, timeout=None):
+        code, out = self._run(args, env=env, timeout=timeout)
         if code != 0:
-            raise UpstreamError(f"{what} failed: {out.strip()[:500]}")
+            message = out.strip()[:500]
+            if TIMEOUT_MESSAGE.search(out or ""):
+                raise UpstreamTimeoutError(f"{what} failed: {message}")
+            raise UpstreamError(f"{what} failed: {message}")
         return out
 
     def acli(self, what, *args):
         self.check_site()
-        return self.call(what, ["acli", "jira", "workitem", *args])
+        return self.call(what, ["acli", "jira", "workitem", *args], timeout=ACLI_TIMEOUT)
 
     def gh(self, what, *args):
         """A `gh issue …` command with the account's token."""
@@ -222,15 +254,15 @@ class Upstream:
                               "opted in to filing Discovered tickets on this tracker (add \"file\": {} to "
                               "its upstream)")
 
-    def body(self, description):
+    def body(self, description, discovered=True):
         """What filing sends as the ticket's body: plain text for Jira, Markdown for GitHub."""
-        return jira_text(description) if self.type == "jira" else public_part(description)
+        return jira_text(description, discovered=discovered) if self.type == "jira" else public_part(description, discovered=discovered)
 
     def check_site(self):
         """Jira only: acli must be signed in to this project's site. It never switches sites."""
         if self.type != "jira" or self.site_checked:
             return
-        code, out = self.run(["acli", "jira", "auth", "status"])
+        code, out = self._run(["acli", "jira", "auth", "status"], timeout=ACLI_TIMEOUT)
         signed_in = SITE_LINE.search(out or "")
         if code != 0 or not signed_in or signed_in.group(1) != self.site:
             raise UpstreamError(f"acli is signed in to {signed_in.group(1) if signed_in else 'no site'}, "
@@ -404,7 +436,7 @@ def intent_title(value):
 def filing_intent(comments):
     """(title, since) from the latest factory comment headed `## Filing upstream`, or None."""
     for comment in reversed(comments):
-        if comment.get("from_factory") and FILING_HEADING in comment.get("body", ""):
+        if linear_mod.factory_heading(comment) == FILING_HEADING:
             lines = dict(INTENT_LINE.findall(comment["body"]))
             missing = [name for name in ("Title", "Since") if not lines.get(name)]
             if missing:
@@ -414,17 +446,39 @@ def filing_intent(comments):
     return None
 
 
-def filed_body(ref, default_assignee=None):
+def filed_body(ref, default_assignee=None, unassigned=False):
     """The comment that records a filing as complete. The ref sits in a code span, so Markdown
     normalisation cannot change it."""
     body = f"{FILED_HEADING}\n\n- **Ref:** `{ref}`"
-    return f"{body}\n- **Default assignee:** {default_assignee}" if default_assignee else body
+    if unassigned and not default_assignee:
+        body += "\n- **Assignee:** unassigned (sent to team)"
+    if default_assignee:
+        body += f"\n- **Default assignee:** {default_assignee}"
+    return body
+
+
+def is_discovered(issue):
+    """Whether the Factory ticket carries the `discovered` label."""
+    labels = issue.get("labels") or []
+    if isinstance(labels, dict):
+        labels = labels.get("nodes", [])
+    names = [label.get("name", "") if isinstance(label, dict) else label for label in labels]
+    return any(name.casefold() == "discovered" for name in names)
+
+
+def external_link(upstream, attachments):
+    """(ref, url) of the first attachment pointing to this tracker, or None."""
+    for attachment in attachments:
+        ref = upstream.ref_of_url(attachment.get("url"))
+        if ref:
+            return ref, attachment["url"]
+    return None
 
 
 def filed_ref(comments):
     """The ref the latest factory comment headed `## Filed upstream` names, or None."""
     for comment in reversed(comments):
-        if comment.get("from_factory") and FILED_HEADING in comment.get("body", ""):
+        if linear_mod.factory_heading(comment) == FILED_HEADING:
             found = FILED_REF_LINE.search(comment["body"])
             if found:
                 return found.group(1)
@@ -444,7 +498,7 @@ def factory_link(upstream, attachments, comments):
         for ref, attachment in linked:
             if ref == done:
                 return ref, attachment["url"], True
-    if any(c.get("from_factory") and FILING_HEADING in c.get("body", "") for c in comments):
+    if any(linear_mod.factory_heading(c) == FILING_HEADING for c in comments):
         for ref, attachment in linked:
             if (attachment.get("title") or "").strip() == ref:
                 return ref, attachment["url"], False
@@ -459,23 +513,30 @@ def assign_if_unassigned(upstream, ref):
     return True
 
 
-def file_discovered(linear, upstream, issue_ref, now_iso):
+def file_discovered(linear, upstream, issue_ref, now_iso, assign=True):
     upstream.require_filing()
     issue = require_implementation(linear.issue(issue_ref))
     comments = linear.comments(issue_ref)
-    link = factory_link(upstream, issue["attachments"]["nodes"], comments)
+    discovered = is_discovered(issue)
+    attachments = issue["attachments"]["nodes"]
+    link = factory_link(upstream, attachments, comments)
     if link:
         ref, url, filed = link
         result = {"ref": ref, "url": url, "reused": False, "already_linked": True}
         if filed:
             # Filed and recorded: the Upstream ticket belongs to its team now; touch nothing.
             return {**result, "assigned": False, "finished": False}
-        # A run died after linking: finish the rename and the assignment, then record it.
+        # A run died after linking: finish the rename and (when requested) assignment, then record it.
         if not issue["title"].startswith(f"{ref}: "):
             linear.update(issue_ref, title=f"{ref}: {issue['title']}")
-        assigned = assign_if_unassigned(upstream, ref)
-        linear.comment(issue_ref, filed_body(ref))
+        assigned = assign_if_unassigned(upstream, ref) if assign else False
+        linear.comment(issue_ref, filed_body(ref, unassigned=not assign))
         return {**result, "assigned": assigned, "finished": True}
+    if not discovered:
+        existing = external_link(upstream, attachments)
+        if existing:
+            raise ConfigError(f"{issue.get('identifier', issue_ref)} already tracks Upstream ticket {existing[0]} "
+                              f"({existing[1]}); refusing to file a second one")
     upstream.check_site()
     intent = filing_intent(comments)
     if intent is None:
@@ -483,15 +544,37 @@ def file_discovered(linear, upstream, issue_ref, now_iso):
         linear.comment(issue_ref, intent_body(*intent))
     title, since = intent
     found = upstream.find_filed(title, since)
-    ticket = found or upstream.create(title, upstream.body(issue.get("description")))
+    if found:
+        ticket = found
+    else:
+        try:
+            ticket = upstream.create(title, upstream.body(issue.get("description"), discovered=discovered))
+        except UpstreamTimeoutError as error:
+            try:
+                found = upstream.find_filed(title, since)
+            except UpstreamError:
+                raise error from None
+            if not found:
+                raise error
+            ticket = dict(found)
+            if upstream.type == "jira" and not assign:
+                try:
+                    holder = upstream.assignee(ticket["ref"])
+                except UpstreamError:
+                    holder = None
+                if holder:
+                    ticket["default_assignee"] = holder
     linear.update(issue_ref, title=f"{ticket['ref']}: {title}")
     linear.link(issue_ref, ticket["url"], ticket["ref"])
-    if found:
-        assigned = assign_if_unassigned(upstream, ticket["ref"])
+    if assign:
+        if found:
+            assigned = assign_if_unassigned(upstream, ticket["ref"])
+        else:
+            upstream.assign_owner(ticket["ref"])  # created unassigned a moment ago
+            assigned = True
     else:
-        upstream.assign_owner(ticket["ref"])  # created unassigned a moment ago
-        assigned = True
-    linear.comment(issue_ref, filed_body(ticket["ref"], ticket.get("default_assignee")))
+        assigned = False
+    linear.comment(issue_ref, filed_body(ticket["ref"], ticket.get("default_assignee"), unassigned=not assign))
     result = {"ref": ticket["ref"], "url": ticket["url"], "reused": found is not None, "already_linked": False,
               "assigned": assigned, "finished": True}
     if ticket.get("default_assignee"):
@@ -500,12 +583,14 @@ def file_discovered(linear, upstream, issue_ref, now_iso):
 
 
 def main(argv=None, linear=None, run=None):
-    parser = argparse.ArgumentParser(description="File a Discovered ticket upstream, or search the Upstream tracker.")
+    parser = argparse.ArgumentParser(description="File a Factory ticket upstream, or search the Upstream tracker.")
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("file", "search"):
         p = sub.add_parser(name)
         if name == "file":
             p.add_argument("issue", help="the Factory ticket, such as ALV-12")
+            p.add_argument("--unassigned", action="store_true",
+                           help="leave the Upstream ticket unassigned (Team filing, ADR 0020)")
         else:
             p.add_argument("--text", required=True, help="the words to search open Upstream tickets for")
         p.add_argument("--linear-project", required=True, help="the Factory ticket's Linear project")
@@ -525,7 +610,8 @@ def main(argv=None, linear=None, run=None):
             result = tracker.search_open(args.text)
         else:
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            result = file_discovered(linear or linear_mod.Linear(), tracker, args.issue, now)
+            result = file_discovered(linear or linear_mod.Linear(), tracker, args.issue, now,
+                                     assign=not args.unassigned)
     except ConfigError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
