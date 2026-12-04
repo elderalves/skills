@@ -38,6 +38,14 @@ class ProjectTest(unittest.TestCase):
         self.assertEqual(Path(entry["repo"]), self.home / "Projects" / "pcs")
         self.assertEqual(entry["base_branch"], "master")
 
+    def test_workflow_defaults_to_standard_and_rejects_unknown_values(self):
+        self.assertEqual(project.find(self.config, ref="PCS-1")["workflow"], "standard")
+        self.config["projects"][1]["workflow"] = "risk-based-review"
+        self.assertEqual(project.find(self.config, ref="PCS-1")["workflow"], "risk-based-review")
+        self.config["projects"][1]["workflow"] = "conditional-review"
+        with self.assertRaisesRegex(project.ProjectError, "workflow 'conditional-review'"):
+            project.find(self.config, ref="PCS-1")
+
     def test_ref_never_matches_a_native_entry_by_prefix(self):
         config = {"projects": [{"match": "linear-project:Side", "repo": "~/Projects/side"}]}
         with self.assertRaisesRegex(project.ProjectError, "no projects.json entry"):

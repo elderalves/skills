@@ -39,7 +39,7 @@ MAX_FIX_PASSES = 1
 VERDICTS = {"approve", "changes"}
 SEVERITIES = {"major", "minor"}
 ROUTES = {"repair", "replan", "owner", "hold"}
-PILOT_SEATS = {"requirements", "architecture", "testing-risk"}
+COMMIT_BOUND_SEATS = {"requirements", "architecture", "testing-risk"}
 HEAD = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 FINDING_TEXT = ("file", "problem", "evidence", "fix")
 
@@ -118,7 +118,7 @@ def exposure_id(finding):
 def evaluate(reviews, council, pass_number, load_problems=(), head=None, adjudication=None):
     """Return the pass's result record. A valid exposure finding takes precedence."""
     problems = list(load_problems)
-    if head and set(council) != PILOT_SEATS:
+    if head and set(council) != COMMIT_BOUND_SEATS:
         problems.append("commit-bound Diff review requires all three configured seats")
     valid = []
     for review in reviews:

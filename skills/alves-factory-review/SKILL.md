@@ -14,7 +14,7 @@ Run one **Council round** on the Plan in a factory work dir and return its **Gat
 - `--policy <file>`: policy overrides to pass to the gate, in order (the caller supplies `~/.alves-factory/policy.json` and any project override).
 - `--council <file>`: the review targets resolved by the caller from [project config](../alves-factory-run/references/config.md#council-targets). If omitted, use [default-council.json](assets/default-council.json).
 
-- `--usage-attempt <id>`: for enrolled work, append this attempt ID and a line `Factory usage stage: plan review <N> <lens>` to each reviewer prompt. Keep the work dir in the prompt.
+- `--usage-attempt <id>`: append this attempt ID and a line `Factory usage stage: plan review <N> <lens>` to each reviewer prompt. Keep the work dir in the prompt.
 
 The Plan's declared Risk flags are the `risk_flags` list in `PLAN.md`'s YAML frontmatter.
 

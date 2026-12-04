@@ -1,0 +1,39 @@
+# Workflows
+
+Each project runs one **Workflow**, set by its entry's `workflow` key ([config.md](config.md)) and decided in the [Workflow per project spec](../../../docs/factory/specs/2026-12-03-project-workflows.md):
+
+- `standard` (the default): every Plan gets a Council round.
+- `risk-based-review`: a Plan skips the Council round when it declares no Risk flags and no Blockers, comes from no approved UX acceptance contract or Design handoff, and changes at most 15 files. Every other Plan gets the round as in `standard`.
+
+The implementation path is the same for every Workflow ([implementation](#implementation)). A Factory ticket finishes on the Workflow it was planned under; moving it back to Ready re-plans it under the project's current Workflow. The owner switches a project's Workflow by editing its entry.
+
+All commands use `python <run-skill-dir>/scripts/workflow_gate.py <action> --ref <upstream-ref> --project <matched Linear project> --ticket <Factory identifier>`. Exit 2 stops the action with its error. The Factory ticket holds the **Workflow record** (the Workflow and its events), the **Workflow Gate decision** and the **Workflow usage** receipts as Linear documents.
+
+## Dry runs
+
+A dry run passes `--dry-tracker <work-dir>/workflow-tracker` to every command, and the implementation dry run reuses that tracker and the planning artifacts. Nothing is written to Linear or upstream. `--workflow standard|risk-based-review` tries a Workflow other than the project's, in dry runs only.
+
+## Planning
+
+1. **Before reusing a Plan** (step 3b), run `status`. A `replan` event without `replan-claimed` means a Diff review sent the Plan back: record `event --kind replan-claimed --event-id replan-claimed`, have the Planner start fresh with the findings in the event, and expect a Council round.
+2. **After the Plan is published and its declared flags checked** (step 4b), run `decide --work-dir <work-dir> --base <base commit> [--policy <file> ...] [--protected] --out <work-dir>/workflow-decision.json`. Pass the Gate's effective policy layers, and `--protected` for approved UX or Design work. Republish a reused Plan whose base changed before deciding. `decide` records the Workflow on the ticket for every Workflow.
+3. **On `review-skipped`**, the decision is already on the Factory ticket: set `gate:review-skipped`, post the skipped-review comment, and set Plan Approved. **On `full-review`**, continue to the Council round.
+
+## Implementation
+
+1. **Claim.** On `gate:review-skipped` (or the dry run's matching decision), rebuild the published Plan and a fresh `ticket.md` with the command planning uses, resolve the latest remote base, and run `claim --skipped --work-dir <dir> --base <base> [--policy <file> ...] --out <dir>/implementation/decision.json` before setting In Progress. A `replan` result means the Plan, requirements, base or policy changed, or the Plan was already sent back: run `replan --skipped --reason <reason>`, which restores full review and returns the ticket to Ready. Any other ticket runs `claim` without `--skipped` and keeps its Council decision.
+2. **Scope of a skipped Plan.** After implementation and before each push, `publish` also checks that the branch changes only files the skipped Plan named. Unexpected paths route to replan.
+3. **Diff review** follows [the Diff review procedure](../../alves-factory-implement/references/diff-review.md) on every ticket: commit-bound, with the routes `repair`, `replan`, `owner` and `hold`.
+4. **Replan.** For a `replan` route run `replan --file <diff-review.json>`. Keep the attempt's commits on their branch. The full replan's implementation uses an attempt-specific factory branch from the approved base, with a suffix tied to its Plan revision, and reuses tasks only from that exact Plan and base. Record the authoritative PR URL and branch on the Factory ticket. A second replan returns `stop`: stop Blocked with every finding recorded. If the receipt was written but setting Ready failed, replay with `--resume-transition`, permitted only until planning claims the replan.
+5. **Publication guard.** Write `head` into `verification.json`. Before each branch or evidence push, including CI repair pushes, run `publish --repo <worktree> --head <git HEAD> --review <diff-review.json> --verification <verification.json>`, and push only on `allowed: true`. When the Diff gate returns `hold`, still run `publish` to record the hold.
+6. **Completion.** Read CI for the exact remote head as JSON with `head`, `checks` (the `gh pr checks --json name,bucket` array) and `configured: false` only when the project has no PR checks. Then run `complete --head <remote head> --review <diff-review.json> --verification <verification.json> --ci <ci.json>`. It records completion only for a clean Diff review and passing checks on that commit.
+7. **Promotion.** Before marking a PR ready, by the ready check or the owner's Team Review, run `promote --head <remote head> --ci <ci.json>` for the authoritative PR's current head. On refusal, restore In Review with the reasons. A skipped Plan's PR stays a draft until the owner promotes it.
+8. **Exposure holds.** On a disputed hold, reserve the recheck with `adjudicate --head <commit>` (see the Diff review procedure). To clear a hold after remediation, run `resolve-hold --repo <worktree> --head <new commit> --review <clean Diff review> --verification <checks> --file <decision.json>` with `held_head` and `owner_decision`. The hold stays in force for the old commit.
+
+## Usage and outcomes
+
+Every run in every project records its usage. At the run's start note a unique attempt ID and UTC start time, and include both and the absolute work dir in delegated prompts. Put `Factory usage stage: <stage>` in each Claude dispatch's prompt, with a distinct lower-case stage name per dispatch, including repairs, reviews and adjudication. Record `event --kind attempt --event-id attempt:<id>` before the first dispatch. On every exit, including a handoff or block, run `usage.py <work-dir> --since <start> --claude-receipt <file> --run-marker <id> [--expected-stage <stage> ...]` and publish the receipt with `usage --event-id <id> --file <file>`; the stored receipt carries the ticket's Workflow. If collection fails, publish `{"sessions":[],"missing":["Claude collection failed"]}`. A repeated receipt for the same attempt replaces it.
+
+Record observed outcomes with `event --kind repair|intervention|defect|promotion --event-id <stable unique key> --file <details.json>`. A defect carries `material`, `evidence` (a link or reproduction) and whether a Plan review could reasonably have caught it. An ordinary owner promotion is a promotion event, never an intervention. There is no automatic pause: a defect is evidence for the owner, who switches the project back to `standard` if needed.
+
+`python <run-skill-dir>/scripts/workflow_report.py [--linear-project <name> ...] [--since <time>]` reports Claude usage per completed ticket, rework, owner interventions and defects, grouped by the Workflow each ticket actually ran and its project. It writes nothing and reaches no verdict.

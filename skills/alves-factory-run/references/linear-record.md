@@ -10,7 +10,7 @@ The Factory ticket on Linear is the factory's only durable record (ADR `docs/fac
 - **Reading the upstream ref back.** The owner may file a Factory ticket by hand and attach the Upstream URL, and Linear then titles the attachment itself, so derive the ref from each attachment's **URL**: `https://<site>/browse/<KEY>` gives `<KEY>`, `https://github.com/<owner>/<repo>/issues/<n>` gives `github:<owner>/<repo>#<n>`, `https://factory.invalid/pasted/<stem>` gives `pasted:<stem>`. The Upstream link is the attachment whose derived ref a `projects.json` entry matches; other attachments (designs, docs) are context. On a **Discovered ticket** (label `discovered`), only the link the factory made counts: the one whose ref the `## Filed upstream` comment names, or, mid-filing, one titled with its own ref beside a `## Filing upstream` comment ([trackers.md](trackers.md#filing-a-discovered-ticket)); a same-tracker link the owner attached is context. Don't attach a same-tracker Upstream link to a Discovered ticket for context — put it in the description: find-by-url (triage, planning) would read that ticket as the linked ticket's Factory ticket.
 - **Description:** the Upstream link and the project name, nothing else. The record lives in documents and comments.
 - **Documents:** `Plan` (the current `PLAN.md`) and `Assumptions` (the current `ASSUMPTIONS.md`), updated in place on every revision.
-- **Label:** one `gate:` label, the latest Gate decision: `gate:implement`, `gate:revise` or `gate:escalate`; `gate:closing` when a Closing Revise sent the Plan to Plan Approved with no further Council round; or `gate:unreviewed` when the run escalated a Plan whose declared escalate-tier Risk flags sent it to the owner before any Council round. An enrolled Empower Widgets ticket may carry `gate:review-skipped` when its commit- and Plan-bound [pilot decision](plan-review-pilot.md#planning) authorizes implementation.
+- **Label:** one `gate:` label, the latest Gate decision: `gate:implement`, `gate:revise` or `gate:escalate`; `gate:closing` when a Closing Revise sent the Plan to Plan Approved with no further Council round; or `gate:unreviewed` when the run escalated a Plan whose declared escalate-tier Risk flags sent it to the owner before any Council round. `gate:review-skipped` when the project's `risk-based-review` [Workflow](workflows.md#planning) let a Plan with no Risk flags skip the Council round, with its bound Gate decision in the Workflow Gate decision document.
 - **Accepted flags:** the owner accepts an escalate-tier Risk flag for this ticket by adding the label `accept:<flag>` (`accept:auth`). Every later run passes each one to the gate, which judges it as strict. Only the owner adds these; the factory never does.
 
 ### Discovered ticket
@@ -148,6 +148,18 @@ Revision <N> reached the cap of <max_revisions> with no Blocker open, so the pla
 ```
 
 The table has one row per Issue in the closing round's `decision.json` other than the `untouched` ones, taken from the Plan's Revision log lines for this revision.
+
+**Skipped-review comment**: the last comment of a run whose Plan skipped the Council round under the `risk-based-review` Workflow:
+
+```markdown
+[alves-factory]
+
+## Plan approved without a Council round
+
+The project runs the risk-based-review Workflow, and revision <N> declares no Risk flags or Blockers and changes <count> files, so no Council round reviewed it. The Gate decision is bound to this Plan, the ticket requirements, base commit `<short sha>` and the effective policy; any change sends the Plan to a Council round. The implementation's Diff review and tests are the remaining checks, and its PR stays a draft until you promote it.
+
+**Known pre-existing** (for you to file, if you want them): <the Plan's Known pre-existing list, or "none">
+```
 
 **Already-delivered comment**: the Upstream ticket's work already exists, so the run planned nothing:
 

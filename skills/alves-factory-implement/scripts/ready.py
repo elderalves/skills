@@ -111,15 +111,16 @@ def check_ci(checks):
 
 
 def evaluate(pr_ready, decision, verification, checks, plan_risk_flags=(), diff_review=None,
-             pr_body=None, published=None, ux_contract=None, head=None, pilot_enrolled=False):
+             pr_body=None, published=None, ux_contract=None, head=None):
     """Return {"ready", "reasons"}. Every condition is evaluated, so reasons lists all failures."""
     reasons = []
 
     if pr_ready != "auto":
         reasons.append("this project opens every PR as a draft (pr_ready: draft)")
 
-    if pilot_enrolled or decision.get("assignment") or decision.get("decision") == "review-skipped":
-        reasons.append("an enrolled ticket requires owner promotion")
+    if decision.get("decision") == "review-skipped":
+        reasons.append("the Plan skipped the Council round under the risk-based-review Workflow, "
+                       "so only the owner can promote it")
     elif decision.get("closing"):
         reasons.append("the Plan went to implementation through a Closing Revise, so no Council seat "
                        "confirmed its last revision")
@@ -202,7 +203,6 @@ def main(argv=None):
     parser.add_argument("--evidence", type=Path, help="publish_evidence.py's output; omit when none was published")
     parser.add_argument("--risk-flag", action="append", default=[], dest="risk_flags")
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--pilot-enrolled", action="store_true")
     parser.add_argument("--ux-contract", type=Path, help="approved UX-origin acceptance contract")
     parser.add_argument("--head", help="current git rev-parse HEAD; required for UX-origin work")
     args = parser.parse_args(argv)
@@ -247,7 +247,7 @@ def main(argv=None):
         return 2
 
     result = evaluate(args.pr_ready, decision, verification, checks, args.risk_flags, diff_review,
-                      pr_body, published, ux_contract, args.head, args.pilot_enrolled)
+                      pr_body, published, ux_contract, args.head)
     text = json.dumps(result, indent=2)
     if args.out:
         args.out.write_text(text + "\n", encoding="utf-8")
