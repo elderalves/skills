@@ -9,9 +9,10 @@ commit and the effective policy. The implementation path is the same for every W
 publication, completion and promotion guards check the exact commit, and exposure holds stop
 publication until they are cleared.
 
-The Factory ticket holds three documents: the Workflow record (the Workflow and its events), the
-Workflow Gate decision, and the Workflow usage receipts. `--dry-tracker <dir>` keeps them in local
-files and never writes to Linear.
+The Factory ticket holds three documents: the Workflow record (the Workflow and its events, with
+each Run's start and finish), the Workflow Gate decision, and the Workflow usage receipts, per
+references/usage-record.md. `decide` and `claim` refuse an attempt without its recorded Run start.
+`--dry-tracker <dir>` keeps them in local files and never writes to Linear.
 """
 
 import hashlib
@@ -24,6 +25,7 @@ from pathlib import Path, PurePosixPath
 
 import linear
 import plan_reuse
+from usage import FIELDS
 from factory_home import factory_home
 
 REVIEW_SCRIPTS = Path(__file__).resolve().parents[2] / "alves-factory-review" / "scripts"
@@ -38,7 +40,11 @@ SKIPPING = "risk-based-review"
 LARGE_CHANGE = 15
 OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 VOLATILE_TICKET_LINE = re.compile(r"^- \*\*(?:Status|Base commit):\*\* .*\n", re.M)
-EVENT_KINDS = ("attempt", "intervention", "defect", "repair", "replan-claimed", "promotion")
+EVENT_KINDS = ("intervention", "defect", "repair", "replan-claimed", "promotion")
+RUNS = ("planning", "implementation")
+OUTCOMES = ("succeeded", "needs-human", "blocked", "handoff", "replanned", "failed")
+WEB_URL = re.compile(r"https?://\S+")
+COLLECTION_FAILED = "Claude collection failed"
 
 
 class WorkflowError(Exception):
@@ -62,6 +68,52 @@ def timestamp(value):
     if moment.tzinfo is None:
         raise WorkflowError("Workflow timestamps require a time zone")
     return moment
+
+
+def utc(value):
+    return timestamp(value).astimezone(timezone.utc).isoformat()
+
+
+def web_link(value):
+    """A finish link given as `<title>=<url>`."""
+    title, _, url = value.partition("=")
+    if not title.strip() or not WEB_URL.fullmatch(url):
+        raise WorkflowError(f"a link is <title>=<url>, not {value!r}")
+    return {"title": title.strip(), "url": url}
+
+
+def parse_receipt(raw):
+    """A well-formed receipt's measurement fields. Nothing else reaches the shared record."""
+    def fail():
+        raise WorkflowError("invalid Claude usage receipt")
+
+    def text(value):
+        return value if isinstance(value, str) and value else fail()
+
+    def items(value):
+        return value if isinstance(value, list) else fail()
+
+    def fields(value):
+        return value if isinstance(value, dict) else fail()
+
+    def count(value):
+        return value if type(value) is int and value >= 0 else fail()
+
+    if fields(raw).get("provider") != "claude":
+        fail()
+    return {
+        "provider": "claude",
+        "expected": [text(stage) for stage in items(raw.get("expected"))],
+        "sessions": [{"id": text(session.get("id")), "stage": text(session.get("stage")),
+                      "started_at": utc(text(session.get("started_at"))),
+                      "turns": [{"id": text(turn.get("id")), "at": utc(text(turn.get("at"))),
+                                 **{name: count(turn.get(name)) for name in FIELDS}}
+                                for turn in map(fields, items(session.get("turns")))]}
+                     for session in map(fields, items(raw.get("sessions")))],
+        "missing": [text(line) for line in items(raw.get("missing"))],
+        "gaps": [{"stage": None if gap.get("stage") is None else text(gap.get("stage")),
+                  "reason": text(gap.get("reason"))} for gap in map(fields, items(raw.get("gaps")))],
+    }
 
 
 def normalized_ticket(ticket):
@@ -165,20 +217,32 @@ def ensure_record(store, ticket, workflow):
     return record
 
 
-def merge_event(store, ticket, key, event):
-    """One run owns a ticket at a time. A repeated key keeps the original event."""
+def merge_event(store, ticket, key, event, exact=False):
+    """One run owns a ticket at a time. A repeated key keeps the original event.
+
+    A replay may not change a field it carries; an exact replay may not add or drop one either.
+    """
     record = document(store, ticket, RECORD)
     if not record:
         raise WorkflowError("ticket has no Workflow record")
-    events = record.setdefault("events", {})
-    if key not in events:
-        events[key] = event
+    stored = record.setdefault("events", {}).setdefault(key, event)
+    if stored is event:
         put(store, ticket, RECORD, record)
-    elif events[key] != event and any(
-        value != events[key].get(field) for field, value in event.items() if field != "at"
-    ):
+    elif any(event.get(field) != stored.get(field)
+             for field in (event.keys() | stored.keys() if exact else event.keys()) if field != "at"):
         raise WorkflowError(f"conflicting Workflow event {key}")
-    return events[key]
+    return stored
+
+
+def run_start(record, attempt, run=None):
+    """The attempt's Run start. With run, the attempt must be an unfinished Run of that kind."""
+    events = (record or {}).get("events", {})
+    start = events.get("attempt:" + attempt)
+    if not start or start.get("run") not in RUNS:
+        raise WorkflowError(f"attempt {attempt} has no recorded Run start")
+    if run and (start["run"] != run or "finish:" + attempt in events):
+        raise WorkflowError(f"attempt {attempt} is not an unfinished {run} Run")
+    return start
 
 
 def protected_issue(issue):
@@ -250,6 +314,13 @@ class DryTracker:
     def put_doc(self, ticket, title, content):
         self.path(ticket, title).write_text(content, encoding="utf-8")
 
+    def get_project_doc(self, project, title):
+        path = self.path(["project", project], title)
+        return {"content": path.read_text(encoding="utf-8")} if path.exists() else None
+
+    def put_project_doc(self, project, title, content):
+        self.path(["project", project], title).write_text(content, encoding="utf-8")
+
     def work_issue(self, ref):
         return {"identifier": ref, "project": {"name": self.project}}
 
@@ -279,6 +350,38 @@ def restore_full_review(store, ticket, reason):
 
 def run_action(args, store, workflow, instant):
     key = store.work_issue(args.ticket)["identifier"] if args.ticket else None
+    if args.action in {"decide", "claim"}:
+        # Every dispatch after these belongs to a Run whose start is already on the ticket.
+        run_start(document(store, key, RECORD), args.attempt,
+                  "planning" if args.action == "decide" else "implementation")
+
+    if args.action == "start":
+        project_name = (store.work_issue(key).get("project") or {}).get("name")
+        if not project_name:
+            raise WorkflowError("the Factory ticket has no Linear project")
+        started = utc(args.started_at)
+        if timestamp(started) > instant:
+            raise WorkflowError("a Run cannot start in the future")
+        record = ensure_record(store, key, workflow)
+        # Implementation follows the Workflow the ticket was planned under; planning takes the project's.
+        event = {"kind": "attempt", "at": instant.isoformat(), "started_at": started, "run": args.run,
+                 "project": project_name, "workflow": workflow if args.run == "planning" else record["workflow"]}
+        if args.thread:
+            if not WEB_URL.fullmatch(args.thread):
+                raise WorkflowError("the thread must be a URL")
+            event["thread"] = args.thread
+        return merge_event(store, key, "attempt:" + args.attempt, event, exact=True)
+
+    if args.action == "finish":
+        start = run_start(document(store, key, RECORD), args.attempt)
+        finished = utc(args.finished_at)
+        if timestamp(finished) < timestamp(start["started_at"]):
+            raise WorkflowError("a Run cannot finish before it started")
+        event = {"kind": "finish", "attempt": args.attempt, "at": instant.isoformat(),
+                 "finished_at": finished, "outcome": args.outcome}
+        if args.link:
+            event["links"] = [web_link(value) for value in args.link]
+        return merge_event(store, key, "finish:" + args.attempt, event, exact=True)
 
     if args.action == "decide":
         issue = store.work_issue(key)
@@ -304,31 +407,27 @@ def run_action(args, store, workflow, instant):
         return {**decision, "reason": why}
 
     if args.action == "usage":
-        record = document(store, key, RECORD)
-        if not record:
-            raise WorkflowError("ticket has no Workflow record")
-        receipt = read_json(args.file)
-        if not isinstance(receipt.get("sessions"), list) or not isinstance(receipt.get("missing"), list):
-            raise WorkflowError("invalid Claude usage receipt")
-        if "attempt:" + args.event_id not in record["events"]:
-            raise WorkflowError("usage receipt has no recorded attempt")
-        attempts = document(store, key, USAGE, {"attempts": {}})
-        attempts["attempts"][args.event_id] = {**receipt, "workflow": record["workflow"]}
-        put(store, key, USAGE, attempts)
-        return {"recorded": args.event_id, "workflow": record["workflow"]}
+        start = run_start(document(store, key, RECORD), args.attempt)
+        receipt = parse_receipt(read_json(args.file)) if args.file else {
+            "provider": "claude", "expected": list(dict.fromkeys(args.expected_stage)), "sessions": [],
+            "missing": [COLLECTION_FAILED], "gaps": [{"stage": None, "reason": COLLECTION_FAILED}]}
+        usage = document(store, key, USAGE, {"attempts": {}})
+        usage.setdefault("attempts", {})[args.attempt] = {"workflow": start["workflow"], **receipt}
+        put(store, key, USAGE, usage)
+        return {"recorded": args.attempt, "workflow": start["workflow"]}
 
     if args.action == "event":
+        if args.event_id.startswith(("attempt:", "finish:")):
+            raise WorkflowError("record a Run start or finish with the start or finish action")
         ensure_record(store, key, workflow)
         detail = read_json(args.file) if args.file else {}
         return merge_event(store, key, args.event_id, {**detail, "kind": args.kind, "at": instant.isoformat()})
 
     record = document(store, key, RECORD)
     if not record:
-        if args.skipped and args.action in {"replan", "claim"}:
+        if args.skipped and args.action == "replan":
             return restore_full_review(store, key, "the ticket has no Workflow record")
-        if args.action == "claim":
-            record = ensure_record(store, key, workflow)
-        elif args.action in {"publish", "complete", "promote"}:
+        if args.action in {"publish", "complete", "promote"}:
             return {"allowed": False, "reasons": ["the ticket has no Workflow record"]}
         else:
             return {"decision": "full-review", "workflow": workflow, "reason": "the ticket has no Workflow record"}
@@ -344,6 +443,8 @@ def run_action(args, store, workflow, instant):
         result = {"decision": "full-review", "workflow": record["workflow"]}
         if args.skipped or "gate:review-skipped" in labels:
             decision = document(store, key, DECISION, {})
+            if not decision:
+                return restore_full_review(store, key, "the ticket has no Gate decision")
             # The ticket finishes on the Workflow it was planned under.
             planned = decision.get("workflow") or record["workflow"]
             plan, ticket = plan_inputs(args.work_dir)
@@ -450,10 +551,10 @@ def main(argv=None):
     import project
 
     parser = argparse.ArgumentParser(description="Decide and record what a project's Workflow allows")
-    parser.add_argument("action", choices=("decide", "claim", "status", "replan", "event", "publish",
-                                           "complete", "promote", "scope", "usage", "adjudicate",
+    parser.add_argument("action", choices=("start", "finish", "decide", "claim", "status", "replan", "event",
+                                           "publish", "complete", "promote", "scope", "usage", "adjudicate",
                                            "resolve-hold"))
-    parser.add_argument("--ref", required=True, help="Upstream ref")
+    parser.add_argument("--ref", help="Upstream ref (omit it for a ticket that has none yet)")
     parser.add_argument("--project", required=True, help="matched Factory project")
     parser.add_argument("--config", type=Path, default=factory_home() / "projects.json")
     parser.add_argument("--ticket", help="Factory ticket identifier")
@@ -472,18 +573,31 @@ def main(argv=None):
     parser.add_argument("--resume-transition", action="store_true")
     parser.add_argument("--kind", choices=EVENT_KINDS)
     parser.add_argument("--event-id")
+    parser.add_argument("--attempt", help="the Run's attempt ID")
+    parser.add_argument("--run", choices=RUNS)
+    parser.add_argument("--started-at", help="the Run's actual start, ISO-8601 with a time zone")
+    parser.add_argument("--finished-at", help="the Run's finish, ISO-8601 with a time zone")
+    parser.add_argument("--outcome", choices=OUTCOMES)
+    parser.add_argument("--thread", help="the Run's thread URL")
+    parser.add_argument("--link", action="append", default=[], help="a finish link, <title>=<url>")
+    parser.add_argument("--collection-failed", action="store_true",
+                        help="publish a receipt whose whole Run is a gap because collection failed")
+    parser.add_argument("--expected-stage", action="append", default=[],
+                        help="with --collection-failed, a stage the Run dispatched")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--dry-tracker", type=Path, help="use local tracker documents and never write to Linear")
     parser.add_argument("--workflow", choices=("standard", SKIPPING),
                         help="with --dry-tracker, try this Workflow instead of the project's")
     args = parser.parse_args(argv)
     required = {
-        "decide": ("ticket", "work_dir", "base"), "claim": ("ticket", "work_dir", "base"),
+        "start": ("ticket", "attempt", "run", "started_at"),
+        "finish": ("ticket", "attempt", "finished_at", "outcome"),
+        "decide": ("ticket", "work_dir", "base", "attempt"), "claim": ("ticket", "work_dir", "base", "attempt"),
         "status": ("ticket",), "replan": ("ticket",),
         "adjudicate": ("ticket", "head"),
         "resolve-hold": ("ticket", "head", "file", "review", "verification"),
         "event": ("ticket", "kind", "event_id"),
-        "usage": ("ticket", "file", "event_id"), "scope": ("base", "head", "file"),
+        "usage": ("ticket", "attempt"), "scope": ("base", "head", "file"),
         "publish": ("ticket", "head", "review", "verification"),
         "complete": ("ticket", "head", "review", "verification", "ci"),
         "promote": ("ticket", "head", "ci"),
@@ -491,6 +605,8 @@ def main(argv=None):
     missing = [arg for arg in required.get(args.action, ()) if not getattr(args, arg)]
     if missing or (args.workflow and not args.dry_tracker):
         parser.error("missing arguments: " + ", ".join(missing or ["dry_tracker (--workflow is for dry runs)"]))
+    if args.action == "usage" and bool(args.file) == args.collection_failed:
+        parser.error("usage publishes either --file or --collection-failed")
     instant = now()
     try:
         entry = project.find(project.read_config(args.config), ref=args.ref, linear_project=args.project)

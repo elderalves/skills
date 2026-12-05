@@ -43,7 +43,8 @@ def report(tickets, instant):
         group["tickets"] += 1
         if (item.get("decision") or {}).get("decision") == "review-skipped":
             group["skipped_plans"] += 1
-        started = min((workflow_gate.timestamp(event["at"]) for event in events.values()
+        # A Run start records its actual start; a legacy attempt event only when it was written.
+        started = min((workflow_gate.timestamp(event.get("started_at") or event["at"]) for event in events.values()
                        if event.get("kind") == "attempt"), default=None)
         completed = min((workflow_gate.timestamp(event["at"]) for event in events.values()
                          if event.get("kind") == "complete" and workflow_gate.timestamp(event["at"]) <= instant),

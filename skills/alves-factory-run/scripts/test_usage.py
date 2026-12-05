@@ -1,5 +1,6 @@
 """Run with: python -m unittest discover -s <this-dir> -p test_usage.py."""
 
+import contextlib
 import io
 import json
 import sqlite3
@@ -144,6 +145,33 @@ class Usage(unittest.TestCase):
         self.assertEqual(receipt["sessions"][0]["turns"], [{"id": "m0", "at": "2026-12-01T10:10:00+00:00",
                                                        "fresh": 4, "cache_write": 100, "cache_read": 300, "output": 20}])
         self.assertEqual(receipt["missing"], ["Claude diff review 0 architecture transcript is missing"])
+        self.assertEqual((receipt["provider"], receipt["expected"]),
+                         ("claude", ["diff review 0 requirements", "diff review 0 architecture"]))
+        self.assertEqual(receipt["gaps"], [{"stage": "diff review 0 architecture", "reason": "transcript missing"}])
+
+    def test_claude_receipt_records_each_gap_by_stage_or_for_the_whole_run(self):
+        work = "C:/factory/runs/RTP-1"
+        since, until = usage.parse_time("2026-12-01T09:59:00Z"), usage.parse_time("2026-12-01T11:00:00Z")
+        damaged = self.claude / "pilot" / "damaged.jsonl"
+        claude_transcript(damaged, "Factory usage stage: implementation\nrun-marker",
+                          "2026-12-01T10:10:00Z", [(4, 0, 0, 2)], mention=work)
+        damaged.write_text(damaged.read_text(encoding="utf-8") + "{not json\n", encoding="utf-8")
+        receipt = usage.claude_receipt(self.claude, work, since, until, ["implementation"], "run-marker",
+                                       ["diff review 0 requirements"])
+        self.assertEqual(receipt["expected"], ["implementation", "diff review 0 requirements"])
+        self.assertEqual(receipt["sessions"][0]["turns"][0]["output"], 2)
+        self.assertEqual(receipt["gaps"], [{"stage": "diff review 0 requirements", "reason": "provider not measured"},
+                                           {"stage": "implementation", "reason": "transcript incomplete"}])
+        unavailable = usage.claude_receipt(self.root / "none", work, since, until, ["implementation"], "run-marker")
+        self.assertEqual((unavailable["expected"], unavailable["sessions"], unavailable["gaps"]),
+                         (["implementation"], [], [{"stage": None, "reason": "Claude transcripts unavailable"}]))
+
+    def test_claude_receipt_refuses_a_stage_label_that_is_not_lower_case(self):
+        with redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = usage.main([WORK, "--since", "2026-12-01T09:59:00Z", "--claude-receipt", str(self.root / "r.json"),
+                               "--expected-stage", "Plan 1", "--claude-root", str(self.claude)])
+        self.assertEqual(code, 2)
+        self.assertFalse((self.root / "r.json").exists())
 
     def test_short_numbers(self):
         self.assertEqual([usage.short(n) for n in (950, 12_345, 4_200_000)], ["950", "12.3k", "4.2M"])
