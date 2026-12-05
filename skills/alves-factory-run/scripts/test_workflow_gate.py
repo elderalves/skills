@@ -209,6 +209,9 @@ class WorkflowGate(unittest.TestCase):
                 self.assertEqual(self.run_cli("start", "--attempt", "p1", *changed, code=2)["error"],
                                  "conflicting Workflow event attempt:p1")
         self.assertEqual(self.stored()["events"], {"attempt:p1": first})
+        threaded = self.start("planning", "p2", "--thread", "https://t3.example/threads/p2")
+        self.assertEqual(self.start("planning", "p2", code=2)["error"], "conflicting Workflow event attempt:p2")
+        self.assertEqual(self.stored()["events"]["attempt:p2"], threaded)
 
     def test_a_retry_is_a_separate_attempt_on_the_same_ticket(self):
         self.decide()
