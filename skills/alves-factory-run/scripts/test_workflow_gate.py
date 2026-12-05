@@ -175,10 +175,10 @@ class WorkflowGate(unittest.TestCase):
         self.assertEqual(self.decide()["decision"], "full-review")
         self.assertEqual(self.claim("--skipped")["decision"], "replan")
 
-    def test_skipped_claim_without_a_gate_decision_replans(self):
+    def test_skipped_claim_without_a_gate_decision_restores_full_review(self):
         self.assertEqual(self.claim("--skipped", tracker="empty")["decision"], "replan")
-        self.assertEqual(self.run_cli("replan", "--skipped", tracker="empty")["decision"], "replan")
-        self.assertIn("replan", self.stored(tracker="empty")["events"])
+        self.assertEqual(self.stored(wg.DECISION, tracker="empty")["decision"], "full-review")
+        self.assertNotIn("replan", self.stored(tracker="empty")["events"])
 
     def test_an_eligible_dispatch_has_a_durable_start(self):
         for action, run in (("decide", "planning"), ("claim", "implementation")):

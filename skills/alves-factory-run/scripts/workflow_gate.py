@@ -443,6 +443,8 @@ def run_action(args, store, workflow, instant):
         result = {"decision": "full-review", "workflow": record["workflow"]}
         if args.skipped or "gate:review-skipped" in labels:
             decision = document(store, key, DECISION, {})
+            if not decision:
+                return restore_full_review(store, key, "the ticket has no Gate decision")
             # The ticket finishes on the Workflow it was planned under.
             planned = decision.get("workflow") or record["workflow"]
             plan, ticket = plan_inputs(args.work_dir)
