@@ -21,7 +21,10 @@ import discovery
 
 
 def project_name(entry):
-    return discovery.linear_project(entry)
+    name = entry.get("linear_project") if isinstance(entry, dict) else None
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("audit entry has no Linear project")
+    return name
 
 
 def register_audit(root, request, entry, team, linear):
@@ -119,16 +122,12 @@ def prepare_candidates(root, config, name, model, work, linear):
     root, work = Path(root), Path(work)
     record = audit.load(root)
     # Requested reviews reuse Discovery mechanics without opting the project into scheduling.
-    config = json.loads(json.dumps(config))
-    entry = project.find(config, linear_project=name)
-    for candidate in config["projects"]:
-        if (candidate.get("match") == entry["match"]
-                and project.expand_repo(candidate.get("repo")) == Path(entry["repo"])):
-            candidate.setdefault("discovery", {})
-    prepared, tickets = discovery.prepare(config, name, model, date.today(), linear, datetime.now)
+    prepared, tickets = discovery.prepare(config, name, model, date.today(), linear, datetime.now,
+                                          force_discovery=True)
     prepared["lens"] = "ux-validation"
     prepared["room"] = min(3, prepared["room"])
-    limits = discovery.settings(project.find(config, linear_project=name), prepared["policy"])
+    entry = project.resolve_entry(config, project.find(config, linear_project=name), force_discovery=True)
+    limits = discovery.settings(entry, prepared["policy"])
     old = audit.read(work / "prepare.json") if (work / "prepare.json").exists() else {}
     request_id = old.get("ux", {}).get("request_id") or "request-" + uuid.uuid4().hex
     prepared["ux"] = {"audit_id": record["audit_id"], "run_id": record["run_id"], "request_id": request_id,

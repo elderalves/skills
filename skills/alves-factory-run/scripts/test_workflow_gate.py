@@ -63,10 +63,13 @@ class WorkflowGate(unittest.TestCase):
         self.set_workflow("risk-based-review")
 
     def set_workflow(self, workflow):
-        entry = {"match": "RTP-", "linear_project": PROJECT, "repo": str(self.repo), "upstream": {"type": "jira"}}
+        entry = {"organization": "gridx", "matches": ["RTP-"], "linear_project": PROJECT,
+                 "repo": str(self.repo), "upstream": {"type": "jira", "site": "gridxissues.atlassian.net"}}
         if workflow:
             entry["workflow"] = workflow
-        self.config.write_text(json.dumps({"linear_team": "Alves", "projects": [entry]}), encoding="utf-8")
+        self.config.write_text(json.dumps({"linear_team": "Alves",
+                                           "organizations": {"gridx": {"name": "GridX"}},
+                                           "projects": [entry]}), encoding="utf-8")
 
     def run_cli(self, action, *args, tracker="tracker", code=0):
         argv = [action, "--ticket", "ALV-1", "--ref", "RTP-1", "--project", PROJECT,

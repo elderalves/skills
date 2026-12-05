@@ -31,7 +31,7 @@ def report():
 
 CONTEXT = {"project": "Demo", "environment": "local", "role": "Member", "build": "abc123",
            "starting_conditions": "Existing test profile", "lead_agent_id": "lead"}
-ENTRY = {"match": "linear-project:Demo", "ux_audit": {"provider": "notion", "account": "personal", "parent_page": "parent"}}
+ENTRY = {"organization": "elderalves", "linear_project": "Demo", "ux_audit": {"provider": "notion", "account": "personal", "parent_page": "parent"}}
 
 
 def fixture(root, count=1, context=None):
@@ -66,7 +66,7 @@ class AuditBehavior(unittest.TestCase):
             publication.prepare(self.root, ENTRY)
 
     def test_another_project_destination_is_rejected_before_publication(self):
-        entry = {**ENTRY, "match": "linear-project:Different project"}
+        entry = {**ENTRY, "linear_project": "Different project"}
         with self.assertRaisesRegex(ValueError, "configured project"):
             publication.prepare(self.root, entry)
         self.assertFalse((self.root / "publication.json").exists())

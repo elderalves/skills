@@ -182,7 +182,8 @@ class Cli(unittest.TestCase):
     def test_writes_file_and_prints_summary(self):
         with tempfile.TemporaryDirectory() as work:
             config = Path(work) / "projects.json"
-            config.write_text(json.dumps({"projects": [{**jira_entry(repo=work), "base_branch": "master",
+            config.write_text(json.dumps({"linear_team": "Alves", "organizations": {"acme": {"name": "Acme"}},
+                                          "projects": [{**jira_entry(repo=work), "base_branch": "master",
                                                         "github_account": "me"}]}), encoding="utf-8")
             out = Path(work) / "ticket.md"
             import io

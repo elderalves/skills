@@ -16,7 +16,7 @@ import render_evidence
 from test_audit import fixture
 
 
-ENTRY = {"match": "linear-project:Demo", "ux_audit": {"provider": "confluence", "account": "work",
+ENTRY = {"organization": "elderalves", "linear_project": "Demo", "ux_audit": {"provider": "confluence", "account": "work",
          "site": "https://example.atlassian.net", "parent_page": "parent", "space_key": "EN",
          "auth": {"token_env": "UX_TEST_TOKEN"}}}
 
