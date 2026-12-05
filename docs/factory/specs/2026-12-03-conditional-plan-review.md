@@ -1,5 +1,7 @@
 # Conditional Plan review pilot
 
+> **Superseded** by [Workflow per project](2026-12-03-project-workflows.md): the randomized trial is replaced by a per-project `workflow` setting, and Risk flags replace the eligibility evidence. The Diff review, bound Gate decision and safety decisions below carry over.
+
 Design confirmed by the owner through Q24. This is the implementation brief for the Empower Widgets pilot. Live enrollment requires a separate owner decision after verification. [Shared discussion](https://chatgpt.com/share/6b11a22a-a08c-83e9-817c-53432c7c1c0c?no_universal_links=1)
 
 ## Settled decisions

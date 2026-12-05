@@ -179,7 +179,7 @@ class CommitBoundReview(unittest.TestCase):
                                       self.council, 0, head=self.head)
         self.assertEqual(decision["result"], "incomplete")
 
-    def test_a_smaller_council_cannot_clear_an_enrolled_commit(self):
+    def test_a_smaller_council_cannot_clear_a_commit_bound_review(self):
         reduced = {"requirements": self.council["requirements"]}
         decision = diff_gate.evaluate([self.reviewer("requirements")], reduced, 0, head=self.head)
         self.assertEqual(decision["result"], "incomplete")

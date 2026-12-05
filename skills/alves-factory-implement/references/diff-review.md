@@ -1,6 +1,6 @@
 # The diff review
 
-The run checked each task against the Plan. Diff review independently checks the result against the code and original ticket. The **diff review** is that second brake: before the PR opens, the Council's three seats read the branch's diff cold, and `scripts/diff_gate.py` decides from their findings. Only a **clean** result lets the ready check promote the PR; any other result keeps it a draft, with the findings in the factory comment for the owner. For enrolled tickets, the commit-bound result can also send work to replan or hold publication.
+The run checked each task against the Plan. Diff review independently checks the result against the code and original ticket. The **diff review** is that second brake: before the PR opens, the Council's three seats read the branch's diff cold, and `scripts/diff_gate.py` decides from their findings. Only a **clean** result lets the ready check promote the PR; any other result keeps it a draft, with the findings in the factory comment for the owner. The commit-bound result can also send work back to planning, to the owner, or hold publication.
 
 ## Seats
 
@@ -14,8 +14,8 @@ Pass `N` (`0`, then `1` after a fix) lives in `<work-dir>/implementation/diff-re
 
 1. Write `branch.diff`: `git diff <base commit>..HEAD` on the factory branch, where the base commit is the Plan's `base_commit` (the latest `base_branch` the branch was cut from, when the branch was rebased since).
 2. Dispatch the three reviewers in parallel. Each prompt is, in order: [diff-reviewer-brief.md](diff-reviewer-brief.md), the line `Your lens: <lens>`, then the absolute paths of the work dir, the repo, `branch.diff`, its output file `diff-review-<N>/reviews/<lens>.json`, and on pass 1 the previous pass's `diff-review.json`. Reviewers of one pass never see each other's reviews.
-3. Check the files with `python <skill-dir>/scripts/diff_gate.py <pass-dir>/reviews --check`. Re-dispatch a reviewer once, with its problems quoted, when its file is missing or has problems. A reviewer that fails twice keeps no file.
-4. Decide: `python <skill-dir>/scripts/diff_gate.py <pass-dir>/reviews --council <pass-dir>/council.json --pass <N>`. It writes `<pass-dir>/diff-review.json`; copy it to `implementation/diff-review.json`, the file the ready check reads. Exit code `2` means the Council file is unusable: record the error, which leaves no `diff-review.json`, so the ready check keeps the draft.
+3. Check the files with `python <skill-dir>/scripts/diff_gate.py <pass-dir>/reviews --check --head <commit>`. Re-dispatch a reviewer once, with its problems quoted, when its file is missing or has problems. A reviewer that fails twice keeps no file.
+4. Decide: `python <skill-dir>/scripts/diff_gate.py <pass-dir>/reviews --council <pass-dir>/council.json --pass <N> --head <commit>`. It writes `<pass-dir>/diff-review.json`; copy it to `implementation/diff-review.json`, the file the ready check reads. Exit code `2` means the Council file is unusable: record the error, which leaves no `diff-review.json`, so the ready check keeps the draft.
 
 ## Acting on the result
 
@@ -26,14 +26,14 @@ Pass `N` (`0`, then `1` after a fix) lives in `<work-dir>/implementation/diff-re
 One fix pass is the cap, as two CI fixes are: a branch that needs more needs the owner.
 
 
-## Enrolled tickets
+## Commit-bound review and routes
 
-Apply this section to either assigned group. Before dispatch, record the checked commit with `git rev-parse HEAD` and supply it, `ticket.md`, the Plan, the diff, and the current `verification.json` to the seats. Supply the same `--head` to both Diff gate invocations. Only replace the current receipt with the result for the commit being checked. Verify each new commit before review. Review a scoped repair as pass 1 on its new commit. After a CI fix, use pass 1 if the run has spent its scoped repair, otherwise use pass 0. Keep the one scoped repair and two CI fix caps for the implementation attempt.
+This section applies to every ticket, whatever the project's [Workflow](../../alves-factory-run/references/workflows.md). Before dispatch, record the checked commit with `git rev-parse HEAD` and supply it, `ticket.md`, the Plan, the diff, and the current `verification.json` to the seats. Supply the same `--head` to both Diff gate invocations. Only replace the current receipt with the result for the commit being checked. Verify each new commit before review. Review a scoped repair as pass 1 on its new commit. After a CI fix, use pass 1 if the run has spent its scoped repair, otherwise use pass 0. Keep the one scoped repair and two CI fix caps for the implementation attempt.
 
 - **fix:** use the one scoped repair. Cited requirements omitted from the Plan go through **replan**.
-- **replan:** hand off to the pilot replan action in the [pilot workflow](../../alves-factory-run/references/plan-review-pilot.md#implementation). Keep the existing attempt for inspection.
+- **replan:** hand off to the Workflow replan action in the [Workflow implementation path](../../alves-factory-run/references/workflows.md#implementation). Keep the existing attempt for inspection.
 - **owner:** record the decision needed and stop for the owner before publication.
-- **hold:** call the pilot publish action to record the hold. On a disputed finding, reserve the recheck with `adjudicate --head <commit>`. Only if it returns `reserved: true`, dispatch one fresh reviewer on a configured seat that did not report any held finding. Give it the same commit and the held findings in the gate output. Its output is a JSON object with `head`, `reviewer`, `provider_instance`, `model`, and `findings` keyed by the finding IDs. Each value has `result` (`dismissed` or `upheld`) and concrete `evidence`. Invoke the same gate again with `--adjudication <file>`. If any hold remains, keep the branch and the evidence local and ask the owner how to proceed.
+- **hold:** call the Workflow publish action to record the hold. On a disputed finding, reserve the recheck with `adjudicate --head <commit>`. Only if it returns `reserved: true`, dispatch one fresh reviewer on a configured seat that did not report any held finding. Give it the same commit and the held findings in the gate output. Its output is a JSON object with `head`, `reviewer`, `provider_instance`, `model`, and `findings` keyed by the finding IDs. Each value has `result` (`dismissed` or `upheld`) and concrete `evidence`. Invoke the same gate again with `--adjudication <file>`. If any hold remains, keep the branch and the evidence local and ask the owner how to proceed.
 - **incomplete / unresolved:** a draft can show the incomplete ordinary review. The ticket cannot complete or be promoted until the current commit has a clean review and passing checks.
 
-Record each repair and each unplanned owner action through the pilot workflow. Enter the usage stage for the CI repair, review or adjudication in each spawned prompt per that workflow.
+Record each repair and each unplanned owner action as a [Workflow event](../../alves-factory-run/references/workflows.md#usage-and-outcomes). Put the usage stage for the CI repair, review or adjudication in each spawned prompt.

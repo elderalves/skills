@@ -47,8 +47,6 @@ For a work dir with `ux-source.json` declaring `required: true` (or a ticket wit
 
    Fix what fails inline.
 
-**Pilot eligibility evidence.** When the planning caller requests it for an Empower Widgets pilot candidate, write the structured evidence per [pilot planning](../alves-factory-run/references/plan-review-pilot.md#planning) in the work dir. A Plan whose eligibility is uncertain still goes through the regular path.
-
 **Done when** `PLAN.md` (frontmatter `revision: 0`) and `ASSUMPTIONS.md` exist in `<work-dir>` and pass step 6. End your reply with the **result line**, one line of JSON: `{"status": "planned" | "blocked-on-owner", "risk_flags": [...], "blockers": <count>, "plan": "<path>", "assumptions": "<path>"}`.
 
 ## Revise

@@ -18,7 +18,8 @@ one entry with exactly that `match`.
 
 Prints the entry (a list of entries for --candidates) as JSON with `repo` absolute: a leading
 `~/` becomes this machine's home directory, so one projects.json serves Windows, Linux and
-macOS. Exit 2, with the reason on stderr, when the config cannot be read, no entry matches,
+macOS. The entry's `workflow` is always present: `standard` when the entry leaves it out, and an
+unknown value is an error. Exit 2, with the reason on stderr, when the config cannot be read, no entry matches,
 the choice is ambiguous, or the repo is not a directory here. --candidates skips an entry
 whose repo is missing here with a `warning:` line on stderr, and fails only when none is left.
 """
@@ -33,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from factory_home import factory_home  # noqa: E402
 
 NATIVE = "linear-project:"
+WORKFLOWS = ("standard", "risk-based-review")
 
 
 class ProjectError(Exception):
@@ -61,13 +63,22 @@ def expand_repo(value):
     return path
 
 
+def workflow(entry):
+    """The entry's Workflow: `standard` unless it names another known one."""
+    value = entry.get("workflow", "standard")
+    if value not in WORKFLOWS:
+        raise ProjectError(f"{entry.get('match')!r}: workflow {value!r} is not one of {', '.join(WORKFLOWS)}")
+    return value
+
+
 def resolve_entry(entry):
-    """A copy of entry with repo absolute, after checking it is a directory on this machine."""
+    """A copy of entry with repo absolute and its Workflow set, after checking the repo is a directory here."""
+    chosen = workflow(entry)
     path = expand_repo(entry.get("repo"))
     if not path.is_dir():
         raise ProjectError(f"{entry.get('match')!r}: repo {entry['repo']!r} is not a directory "
                            f"on this machine ({path})")
-    return {**entry, "repo": str(path)}
+    return {**entry, "repo": str(path), "workflow": chosen}
 
 
 def entries(config):

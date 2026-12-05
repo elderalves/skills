@@ -125,7 +125,7 @@ An escalate-tier Risk flag that the owner has accepted for one Factory ticket. F
 _Avoid_: override, waiver
 
 **Gate decision**:
-The factory policy's recorded outcome for a Plan, authorizing implementation, requiring a Revise, or sending the Plan to the owner. The Gate considers Council votes for reviewed Plans and can authorize an eligible pilot Plan without a Council round.
+The factory policy's recorded outcome for a Plan, authorizing implementation, requiring a Revise, or sending the Plan to the owner. The Gate considers Council votes for reviewed Plans and, in a Workflow that allows it, can authorize an eligible Plan without a Council round.
 _Avoid_: verdict, approval, routing
 
 **Escalation**:
@@ -210,6 +210,10 @@ _Avoid_: benchmark, eval set, golden set
 
 ## Operations
 
+**Workflow**:
+The named sequence of stages and gates a project's tickets go through, from triage to PR. Each project runs exactly one; the default is the standard Workflow, in which every Plan gets a Council round.
+_Avoid_: pipeline, mode, flow, pilot, arm
+
 **Sweep**:
 A scheduled pass over the factory's record that catches what the event triggers missed: it restarts a run that died, starts a run whose trigger never fired, closes the Factory ticket of a merged PR, and repairs each repo's Account pin. It acts only on statuses, times and PR states, and starts at most one run per pass.
 _Avoid_: cron, reconciler, janitor
@@ -225,6 +229,10 @@ _Avoid_: timeout, TTL
 **Trigger owner**:
 The one Runner whose scheduled tasks receive a project's triggers: its webhooks point there and its sweep runs there. Any Runner may be able to run a project, but each project has exactly one Trigger owner at a time, so no ticket is acted on twice.
 _Avoid_: main machine, factory machine, the runner (alone)
+
+**Control Center**:
+The owner's own view of the factory, run on whichever machine the owner is at: it shows the factory's record across every project and edits the factory's config. It never starts, moves or decides work; it links out to where that happens.
+_Avoid_: dashboard (alone), Factory OS, control plane, admin panel
 
 ## Mention replies
 
