@@ -9,9 +9,10 @@ commit and the effective policy. The implementation path is the same for every W
 publication, completion and promotion guards check the exact commit, and exposure holds stop
 publication until they are cleared.
 
-The Factory ticket holds three documents: the Workflow record (the Workflow and its events), the
-Workflow Gate decision, and the Workflow usage receipts. `--dry-tracker <dir>` keeps them in local
-files and never writes to Linear.
+The Factory ticket holds three documents: the Workflow record (the Workflow and its events, with
+each Run's start and finish), the Workflow Gate decision, and the Workflow usage receipts, per
+references/usage-record.md. `decide` and `claim` refuse an attempt without its recorded Run start.
+`--dry-tracker <dir>` keeps them in local files and never writes to Linear.
 """
 
 import hashlib
@@ -38,7 +39,10 @@ SKIPPING = "risk-based-review"
 LARGE_CHANGE = 15
 OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 VOLATILE_TICKET_LINE = re.compile(r"^- \*\*(?:Status|Base commit):\*\* .*\n", re.M)
-EVENT_KINDS = ("attempt", "intervention", "defect", "repair", "replan-claimed", "promotion")
+EVENT_KINDS = ("intervention", "defect", "repair", "replan-claimed", "promotion")
+RUNS = ("planning", "implementation")
+OUTCOMES = ("succeeded", "needs-human", "blocked", "handoff", "replanned", "failed")
+WEB_URL = re.compile(r"https?://\S+")
 
 
 class WorkflowError(Exception):
@@ -62,6 +66,18 @@ def timestamp(value):
     if moment.tzinfo is None:
         raise WorkflowError("Workflow timestamps require a time zone")
     return moment
+
+
+def utc(value):
+    return timestamp(value).astimezone(timezone.utc).isoformat()
+
+
+def web_link(value):
+    """A finish link given as `<title>=<url>`."""
+    title, _, url = value.partition("=")
+    if not title.strip() or not WEB_URL.fullmatch(url):
+        raise WorkflowError(f"a link is <title>=<url>, not {value!r}")
+    return {"title": title.strip(), "url": url}
 
 
 def normalized_ticket(ticket):
@@ -165,20 +181,32 @@ def ensure_record(store, ticket, workflow):
     return record
 
 
-def merge_event(store, ticket, key, event):
-    """One run owns a ticket at a time. A repeated key keeps the original event."""
+def merge_event(store, ticket, key, event, exact=False):
+    """One run owns a ticket at a time. A repeated key keeps the original event.
+
+    A replay may not change a field it carries; an exact replay may not add or drop one either.
+    """
     record = document(store, ticket, RECORD)
     if not record:
         raise WorkflowError("ticket has no Workflow record")
-    events = record.setdefault("events", {})
-    if key not in events:
-        events[key] = event
+    stored = record.setdefault("events", {}).setdefault(key, event)
+    if stored is event:
         put(store, ticket, RECORD, record)
-    elif events[key] != event and any(
-        value != events[key].get(field) for field, value in event.items() if field != "at"
-    ):
+    elif any(event.get(field) != stored.get(field)
+             for field in (event.keys() | stored.keys() if exact else event.keys()) if field != "at"):
         raise WorkflowError(f"conflicting Workflow event {key}")
-    return events[key]
+    return stored
+
+
+def run_start(record, attempt, run=None):
+    """The attempt's Run start. With run, the attempt must be an unfinished Run of that kind."""
+    events = (record or {}).get("events", {})
+    start = events.get("attempt:" + attempt)
+    if not start or start.get("run") not in RUNS:
+        raise WorkflowError(f"attempt {attempt} has no recorded Run start")
+    if run and (start["run"] != run or "finish:" + attempt in events):
+        raise WorkflowError(f"attempt {attempt} is not an unfinished {run} Run")
+    return start
 
 
 def protected_issue(issue):
@@ -279,6 +307,38 @@ def restore_full_review(store, ticket, reason):
 
 def run_action(args, store, workflow, instant):
     key = store.work_issue(args.ticket)["identifier"] if args.ticket else None
+    if args.action in {"decide", "claim"}:
+        # Every dispatch after these belongs to a Run whose start is already on the ticket.
+        run_start(document(store, key, RECORD), args.attempt,
+                  "planning" if args.action == "decide" else "implementation")
+
+    if args.action == "start":
+        project_name = (store.work_issue(key).get("project") or {}).get("name")
+        if not project_name:
+            raise WorkflowError("the Factory ticket has no Linear project")
+        started = utc(args.started_at)
+        if timestamp(started) > instant:
+            raise WorkflowError("a Run cannot start in the future")
+        record = ensure_record(store, key, workflow)
+        # Implementation follows the Workflow the ticket was planned under; planning takes the project's.
+        event = {"kind": "attempt", "at": instant.isoformat(), "started_at": started, "run": args.run,
+                 "project": project_name, "workflow": workflow if args.run == "planning" else record["workflow"]}
+        if args.thread:
+            if not WEB_URL.fullmatch(args.thread):
+                raise WorkflowError("the thread must be a URL")
+            event["thread"] = args.thread
+        return merge_event(store, key, "attempt:" + args.attempt, event, exact=True)
+
+    if args.action == "finish":
+        start = run_start(document(store, key, RECORD), args.attempt)
+        finished = utc(args.finished_at)
+        if timestamp(finished) < timestamp(start["started_at"]):
+            raise WorkflowError("a Run cannot finish before it started")
+        event = {"kind": "finish", "attempt": args.attempt, "at": instant.isoformat(),
+                 "finished_at": finished, "outcome": args.outcome}
+        if args.link:
+            event["links"] = [web_link(value) for value in args.link]
+        return merge_event(store, key, "finish:" + args.attempt, event, exact=True)
 
     if args.action == "decide":
         issue = store.work_issue(key)
@@ -318,17 +378,17 @@ def run_action(args, store, workflow, instant):
         return {"recorded": args.event_id, "workflow": record["workflow"]}
 
     if args.action == "event":
+        if args.event_id.startswith(("attempt:", "finish:")):
+            raise WorkflowError("record a Run start or finish with the start or finish action")
         ensure_record(store, key, workflow)
         detail = read_json(args.file) if args.file else {}
         return merge_event(store, key, args.event_id, {**detail, "kind": args.kind, "at": instant.isoformat()})
 
     record = document(store, key, RECORD)
     if not record:
-        if args.skipped and args.action in {"replan", "claim"}:
+        if args.skipped and args.action == "replan":
             return restore_full_review(store, key, "the ticket has no Workflow record")
-        if args.action == "claim":
-            record = ensure_record(store, key, workflow)
-        elif args.action in {"publish", "complete", "promote"}:
+        if args.action in {"publish", "complete", "promote"}:
             return {"allowed": False, "reasons": ["the ticket has no Workflow record"]}
         else:
             return {"decision": "full-review", "workflow": workflow, "reason": "the ticket has no Workflow record"}
@@ -450,10 +510,10 @@ def main(argv=None):
     import project
 
     parser = argparse.ArgumentParser(description="Decide and record what a project's Workflow allows")
-    parser.add_argument("action", choices=("decide", "claim", "status", "replan", "event", "publish",
-                                           "complete", "promote", "scope", "usage", "adjudicate",
+    parser.add_argument("action", choices=("start", "finish", "decide", "claim", "status", "replan", "event",
+                                           "publish", "complete", "promote", "scope", "usage", "adjudicate",
                                            "resolve-hold"))
-    parser.add_argument("--ref", required=True, help="Upstream ref")
+    parser.add_argument("--ref", help="Upstream ref (omit it for a ticket that has none yet)")
     parser.add_argument("--project", required=True, help="matched Factory project")
     parser.add_argument("--config", type=Path, default=factory_home() / "projects.json")
     parser.add_argument("--ticket", help="Factory ticket identifier")
@@ -472,13 +532,22 @@ def main(argv=None):
     parser.add_argument("--resume-transition", action="store_true")
     parser.add_argument("--kind", choices=EVENT_KINDS)
     parser.add_argument("--event-id")
+    parser.add_argument("--attempt", help="the Run's attempt ID")
+    parser.add_argument("--run", choices=RUNS)
+    parser.add_argument("--started-at", help="the Run's actual start, ISO-8601 with a time zone")
+    parser.add_argument("--finished-at", help="the Run's finish, ISO-8601 with a time zone")
+    parser.add_argument("--outcome", choices=OUTCOMES)
+    parser.add_argument("--thread", help="the Run's thread URL")
+    parser.add_argument("--link", action="append", default=[], help="a finish link, <title>=<url>")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--dry-tracker", type=Path, help="use local tracker documents and never write to Linear")
     parser.add_argument("--workflow", choices=("standard", SKIPPING),
                         help="with --dry-tracker, try this Workflow instead of the project's")
     args = parser.parse_args(argv)
     required = {
-        "decide": ("ticket", "work_dir", "base"), "claim": ("ticket", "work_dir", "base"),
+        "start": ("ticket", "attempt", "run", "started_at"),
+        "finish": ("ticket", "attempt", "finished_at", "outcome"),
+        "decide": ("ticket", "work_dir", "base", "attempt"), "claim": ("ticket", "work_dir", "base", "attempt"),
         "status": ("ticket",), "replan": ("ticket",),
         "adjudicate": ("ticket", "head"),
         "resolve-hold": ("ticket", "head", "file", "review", "verification"),

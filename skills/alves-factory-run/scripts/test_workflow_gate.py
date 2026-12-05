@@ -16,6 +16,7 @@ import workflow_report
 PROJECT = "Empower Widgets"
 WIDGET = "src/Widget/style.css"
 TICKET = "# RTP-1: Resize widget\n\n## Description\n\nThe widget wraps at 375 pixels.\n"
+STARTED = "2026-12-01T09:00:00Z"
 
 
 def plan(base, path=WIDGET, flags="[]"):
@@ -79,24 +80,40 @@ class WorkflowGate(unittest.TestCase):
         self.assertEqual(result, code, stderr.getvalue())
         return json.loads(stdout.getvalue()) if code == 0 else json.loads(stderr.getvalue())
 
+    def start(self, run, attempt, *args, tracker="tracker", code=0):
+        return self.run_cli("start", "--run", run, "--attempt", attempt, "--started-at", STARTED, *args,
+                            tracker=tracker, code=code)
+
+    def decide(self, *args, attempt="p1", tracker="tracker", code=0):
+        self.start("planning", attempt, *args, tracker=tracker)
+        return self.run_cli("decide", "--attempt", attempt, *args, tracker=tracker, code=code)
+
+    def claim(self, *args, attempt="i1", tracker="tracker", code=0):
+        self.start("implementation", attempt, *args, tracker=tracker)
+        return self.run_cli("claim", "--attempt", attempt, *args, tracker=tracker, code=code)
+
+    def stored(self, title=wg.RECORD, tracker="tracker"):
+        """What a reader retrieves from the ticket's document."""
+        return wg.document(wg.DryTracker(self.root / tracker, PROJECT), "ALV-1", title)
+
     def test_standard_reviews_every_plan_and_risk_based_skips_unflagged_plans(self):
         self.set_workflow(None)
-        standard = self.run_cli("decide", tracker="standard")
+        standard = self.decide(tracker="standard")
         self.assertEqual((standard["decision"], standard["workflow"]), ("full-review", "standard"))
         self.set_workflow("risk-based-review")
-        skipped = self.run_cli("decide")
+        skipped = self.decide()
         self.assertEqual((skipped["decision"], skipped["workflow"]), ("review-skipped", "risk-based-review"))
         self.assertEqual(skipped["files"], [WIDGET])
-        self.assertEqual(self.run_cli("claim", "--skipped"), skipped)
+        self.assertEqual(self.claim("--skipped"), skipped)
         self.assertEqual(self.run_cli("status")["workflow"], "risk-based-review")
 
     def test_dry_runs_can_try_another_workflow(self):
         self.set_workflow(None)
-        self.assertEqual(self.run_cli("decide", "--workflow", "risk-based-review")["decision"], "review-skipped")
+        self.assertEqual(self.decide("--workflow", "risk-based-review")["decision"], "review-skipped")
 
     def test_unknown_workflow_is_refused(self):
         self.set_workflow("conditional-review")
-        self.assertIn("workflow 'conditional-review'", self.run_cli("decide", code=2)["error"])
+        self.assertIn("workflow 'conditional-review'", self.run_cli("decide", "--attempt", "p1", code=2)["error"])
 
     def test_risk_flags_blockers_large_changes_and_protected_work_get_a_council_round(self):
         flagged = plan(self.base, flags="[auth]")
@@ -114,36 +131,117 @@ class WorkflowGate(unittest.TestCase):
         self.assertFalse(wg.repo_path("src/../shared.css"))
 
     def test_changes_to_each_bound_input_require_full_review(self):
-        decided = self.run_cli("decide")
+        decided = self.decide()
         for filename, value in {"PLAN.md": plan(self.base), "ticket.md": TICKET}.items():
             with self.subTest(filename=filename):
                 path = self.work / filename
                 path.write_text(value + "\nUpdated independently.\n", encoding="utf-8")
-                self.assertEqual(self.run_cli("claim", "--skipped")["decision"], "replan")
+                self.assertEqual(self.claim("--skipped")["decision"], "replan")
                 path.write_text(value, encoding="utf-8")
         (self.root / "policy.json").write_text('{"max_revisions":3}', encoding="utf-8")
         for arguments in (["--base", "a" * 40], ["--policy", str(self.root / "policy.json")]):
-            self.assertEqual(self.run_cli("claim", "--skipped", *arguments)["decision"], "replan")
-        self.assertEqual(self.run_cli("claim", "--skipped"), decided)
+            self.assertEqual(self.claim("--skipped", *arguments)["decision"], "replan")
+        self.assertEqual(self.claim("--skipped"), decided)
 
     def test_in_flight_ticket_keeps_the_workflow_it_was_planned_under(self):
-        decided = self.run_cli("decide")
+        decided = self.decide()
         self.set_workflow(None)
-        self.assertEqual(self.run_cli("claim", "--skipped"), decided)
-        replanned = self.run_cli("decide")
+        self.assertEqual(self.claim("--skipped"), decided)
+        replanned = self.decide(attempt="p2")
         self.assertEqual((replanned["decision"], replanned["workflow"]), ("full-review", "standard"))
         self.assertEqual(self.run_cli("status")["workflow"], "standard")
 
     def test_replan_only_once_then_a_council_round(self):
-        self.run_cli("decide")
+        self.decide()
         self.assertEqual(self.run_cli("replan")["decision"], "replan")
         self.assertEqual(self.run_cli("replan")["decision"], "stop")
-        self.assertEqual(self.run_cli("decide")["decision"], "full-review")
-        self.assertEqual(self.run_cli("claim", "--skipped")["decision"], "replan")
+        self.assertEqual(self.decide()["decision"], "full-review")
+        self.assertEqual(self.claim("--skipped")["decision"], "replan")
 
-    def test_skipped_claim_without_record_restores_full_review(self):
-        result = self.run_cli("claim", "--skipped", tracker="empty")
-        self.assertEqual(result["decision"], "replan")
+    def test_skipped_claim_without_a_gate_decision_replans(self):
+        self.assertEqual(self.claim("--skipped", tracker="empty")["decision"], "replan")
+        self.assertEqual(self.run_cli("replan", "--skipped", tracker="empty")["decision"], "replan")
+        self.assertIn("replan", self.stored(tracker="empty")["events"])
+
+    def test_an_eligible_dispatch_has_a_durable_start(self):
+        for action, run in (("decide", "planning"), ("claim", "implementation")):
+            with self.subTest(action=action):
+                error = self.run_cli(action, "--attempt", "a1", code=2)["error"]
+                self.assertEqual(error, "attempt a1 has no recorded Run start")
+        thread = "https://t3.example/threads/run-1"
+        self.start("planning", "p1", "--thread", thread)
+        self.assertEqual(self.run_cli("claim", "--attempt", "p1", code=2)["error"],
+                         "attempt p1 is not an unfinished implementation Run")
+        self.assertEqual(self.run_cli("decide", "--attempt", "p1")["decision"], "review-skipped")
+        start = self.stored()["events"]["attempt:p1"]
+        self.assertEqual({key: value for key, value in start.items() if key != "at"},
+                         {"kind": "attempt", "started_at": "2026-12-01T09:00:00+00:00", "run": "planning",
+                          "project": PROJECT, "workflow": "risk-based-review", "thread": thread})
+        self.assertEqual(wg.timestamp(start["at"]).utcoffset(), timedelta(0))
+
+    def test_a_replayed_start_keeps_the_stored_one_and_a_changed_one_errors(self):
+        first = self.start("planning", "p1")
+        replay = self.run_cli("start", "--run", "planning", "--attempt", "p1",
+                              "--started-at", "2026-12-01T10:00:00+01:00")
+        self.assertEqual(replay, first)
+        for changed in (["--run", "implementation", "--started-at", STARTED],
+                        ["--run", "planning", "--started-at", "2026-12-01T09:00:01Z"],
+                        ["--run", "planning", "--started-at", STARTED, "--thread", "https://t3.example/other"],
+                        ["--run", "planning", "--started-at", STARTED, "--workflow", "standard"]):
+            with self.subTest(changed=changed):
+                self.assertEqual(self.run_cli("start", "--attempt", "p1", *changed, code=2)["error"],
+                                 "conflicting Workflow event attempt:p1")
+        self.assertEqual(self.stored()["events"], {"attempt:p1": first})
+
+    def test_a_retry_is_a_separate_attempt_on_the_same_ticket(self):
+        self.decide()
+        self.run_cli("finish", "--attempt", "p1", "--finished-at", "2026-12-01T09:30:00Z", "--outcome", "blocked")
+        self.assertEqual(self.run_cli("decide", "--attempt", "p1", code=2)["error"],
+                         "attempt p1 is not an unfinished planning Run")
+        self.decide(attempt="p2")
+        events = self.stored()["events"]
+        self.assertEqual(sorted(key for key in events if key.startswith(("attempt:", "finish:"))),
+                         ["attempt:p1", "attempt:p2", "finish:p1"])
+        self.assertEqual(events["finish:p1"]["outcome"], "blocked")
+        self.assertNotIn("finish:p2", events)
+
+    def test_finish_requires_the_start_and_a_replay_keeps_the_stored_finish(self):
+        finish = ["finish", "--attempt", "i1", "--finished-at", "2026-12-01T11:00:00Z", "--outcome", "succeeded",
+                  "--link", "Pull request=https://github.com/acme/widgets/pull/7?tab=checks"]
+        self.assertEqual(self.run_cli(*finish, code=2)["error"], "attempt i1 has no recorded Run start")
+        self.start("implementation", "i1")
+        self.assertEqual(self.run_cli("finish", "--attempt", "i1", "--finished-at", "2026-12-01T08:59:59Z",
+                                      "--outcome", "failed", code=2)["error"],
+                         "a Run cannot finish before it started")
+        first = self.run_cli(*finish)
+        self.assertEqual(self.run_cli(*finish), first)
+        self.assertEqual(self.run_cli(*finish[:-2], code=2)["error"], "conflicting Workflow event finish:i1")
+        self.assertEqual(self.run_cli(*finish[:6], "handoff", code=2)["error"], "conflicting Workflow event finish:i1")
+        stored = self.stored()["events"]["finish:i1"]
+        self.assertEqual(stored, first)
+        self.assertEqual({key: value for key, value in stored.items() if key != "at"},
+                         {"kind": "finish", "attempt": "i1", "finished_at": "2026-12-01T11:00:00+00:00",
+                          "outcome": "succeeded",
+                          "links": [{"title": "Pull request",
+                                     "url": "https://github.com/acme/widgets/pull/7?tab=checks"}]})
+
+    def test_runs_keep_the_project_and_workflow_they_started_with(self):
+        self.decide()
+        self.set_workflow(None)
+        self.start("implementation", "i1")
+        self.start("planning", "p2")
+        events = self.stored()["events"]
+        self.assertEqual([(events[key]["run"], events[key]["project"], events[key]["workflow"])
+                          for key in ("attempt:p1", "attempt:i1", "attempt:p2")],
+                         [("planning", PROJECT, "risk-based-review"),
+                          ("implementation", PROJECT, "risk-based-review"),
+                          ("planning", PROJECT, "standard")])
+
+    def test_run_starts_and_finishes_have_their_own_actions(self):
+        self.assertIn("start or finish action",
+                      self.run_cli("event", "--kind", "repair", "--event-id", "attempt:x", code=2)["error"])
+        self.assertIn("a time zone", self.run_cli("start", "--run", "planning", "--attempt", "p1",
+                                                  "--started-at", "2026-12-01T09:00:00", code=2)["error"])
 
     def test_scope_check_finds_files_the_skipped_plan_did_not_name(self):
         git(self.repo, "init", "-q")
@@ -164,7 +262,7 @@ class WorkflowGate(unittest.TestCase):
                          ["src/shared/style.css"])
 
     def test_same_commit_completion_promotion_and_exposure_hold(self):
-        self.run_cli("decide")
+        self.decide()
         review = self.root / "review.json"
         verification = self.root / "verification.json"
         ci = self.root / "ci.json"
@@ -214,9 +312,9 @@ class WorkflowGate(unittest.TestCase):
             options.extend((f"--{name}", str(file)))
         for workflow in ("standard", "risk-based-review"):
             self.set_workflow(workflow)
-            decided = self.run_cli("decide", tracker=workflow)
+            decided = self.decide(tracker=workflow)
             claim = ["--skipped"] if decided["decision"] == "review-skipped" else []
-            self.run_cli("claim", *claim, tracker=workflow)
+            self.claim(*claim, tracker=workflow)
             self.assertTrue(self.run_cli("publish", *options, tracker=workflow)["allowed"])
             self.assertTrue(self.run_cli("complete", *options, tracker=workflow)["allowed"])
             self.assertTrue(self.run_cli("promote", "--head", head, "--ci", str(self.root / "ci.json"),
@@ -227,12 +325,12 @@ class WorkflowGate(unittest.TestCase):
         self.assertTrue(any("skipped the Council round" in reason for reason in skipped["reasons"]))
 
     def test_usage_receipts_carry_the_workflow(self):
-        self.run_cli("decide")
+        self.decide()
         receipt = self.root / "receipt.json"
         receipt.write_text(json.dumps({"sessions": [], "missing": []}), encoding="utf-8")
         self.assertEqual(self.run_cli("usage", "--event-id", "one", "--file", str(receipt), code=2)["error"],
                          "usage receipt has no recorded attempt")
-        self.run_cli("event", "--kind", "attempt", "--event-id", "attempt:one")
+        self.start("planning", "one")
         self.assertEqual(self.run_cli("usage", "--event-id", "one", "--file", str(receipt))["workflow"],
                          "risk-based-review")
         store = wg.DryTracker(self.root / "tracker", PROJECT)
