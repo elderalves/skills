@@ -44,6 +44,23 @@ Follow the existing wrapping rule. Run npm test.
 """
 
 
+def receipt(fresh=30, expected=("run", "plan 1")):
+    return {"provider": "claude", "expected": list(expected),
+            "sessions": [{"id": "s" * 64, "stage": "plan 1", "started_at": "2026-12-01T09:01:00Z",
+                          "turns": [{"id": "msg_1", "at": "2026-12-01T09:02:00Z", "fresh": fresh,
+                                     "cache_read": 60, "cache_write": 10, "output": 20}]}],
+            "missing": ["Claude run transcript is missing"], "gaps": [{"stage": "run", "reason": "transcript missing"}]}
+
+
+def stored_receipt(**options):
+    """The receipt as a reader retrieves it: times in UTC, measurement fields only."""
+    value = receipt(**options)
+    session = value["sessions"][0]
+    session["started_at"] = "2026-12-01T09:01:00+00:00"
+    session["turns"][0]["at"] = "2026-12-01T09:02:00+00:00"
+    return value
+
+
 def git(repo, *args):
     return wg.git_output(repo, *args).decode().strip()
 
@@ -324,17 +341,69 @@ class WorkflowGate(unittest.TestCase):
         self.assertFalse(skipped["ready"])
         self.assertTrue(any("skipped the Council round" in reason for reason in skipped["reasons"]))
 
-    def test_usage_receipts_carry_the_workflow(self):
-        self.decide()
-        receipt = self.root / "receipt.json"
-        receipt.write_text(json.dumps({"sessions": [], "missing": []}), encoding="utf-8")
-        self.assertEqual(self.run_cli("usage", "--event-id", "one", "--file", str(receipt), code=2)["error"],
-                         "usage receipt has no recorded attempt")
-        self.start("planning", "one")
-        self.assertEqual(self.run_cli("usage", "--event-id", "one", "--file", str(receipt))["workflow"],
-                         "risk-based-review")
-        store = wg.DryTracker(self.root / "tracker", PROJECT)
-        self.assertEqual(wg.document(store, "ALV-1", wg.USAGE)["attempts"]["one"]["workflow"], "risk-based-review")
+    def publish(self, attempt, value, code=0):
+        path = self.root / f"receipt-{attempt}.json"
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return self.run_cli("usage", "--attempt", attempt, "--file", str(path), code=code)
+
+    def test_a_receipt_needs_its_start_and_replacing_it_never_touches_another_attempt(self):
+        self.assertEqual(self.publish("p1", receipt(), code=2)["error"], "attempt p1 has no recorded Run start")
+        self.start("planning", "p1")
+        self.set_workflow(None)
+        self.start("planning", "p2")
+        self.publish("p1", {**receipt(), "prompt": "the Plan text"})
+        self.publish("p2", receipt(fresh=5))
+        self.publish("p1", receipt(fresh=7, expected=["run"]))
+        attempts = self.stored(wg.USAGE)["attempts"]
+        self.assertEqual(attempts["p1"], {"workflow": "risk-based-review", **stored_receipt(fresh=7, expected=["run"])})
+        self.assertEqual(attempts["p2"], {"workflow": "standard", **stored_receipt(fresh=5)})
+
+    def test_a_failed_collection_publishes_a_whole_run_gap(self):
+        self.start("implementation", "i1")
+        self.run_cli("usage", "--attempt", "i1", "--collection-failed", "--expected-stage", "implementation",
+                     "--expected-stage", "diff review 0 requirements")
+        self.assertEqual(self.stored(wg.USAGE)["attempts"]["i1"],
+                         {"workflow": "risk-based-review", "provider": "claude",
+                          "expected": ["implementation", "diff review 0 requirements"], "sessions": [],
+                          "missing": ["Claude collection failed"],
+                          "gaps": [{"stage": None, "reason": "Claude collection failed"}]})
+
+    def test_a_malformed_receipt_is_refused(self):
+        self.start("planning", "p1")
+        good = receipt()
+        turn = good["sessions"][0]["turns"][0]
+        for bad in ({key: value for key, value in good.items() if key != "expected"},
+                    {**good, "provider": "codex"},
+                    {**good, "gaps": [{"stage": "", "reason": "x"}]},
+                    {**good, "sessions": [{**good["sessions"][0], "turns": [{**turn, "output": -1}]}]},
+                    {**good, "sessions": [{**good["sessions"][0], "turns": [{**turn, "fresh": 1.5}]}]}):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.publish("p1", bad, code=2)["error"], "invalid Claude usage receipt")
+        self.assertIsNone(self.stored(wg.USAGE))
+
+    def test_the_collector_receipt_publishes_its_turns_and_gaps(self):
+        import test_usage
+        import usage
+
+        claude, work = self.root / "claude", str(self.work.resolve())
+        test_usage.claude_transcript(claude / "p" / "plan.jsonl", f"Factory usage stage: plan 1\nattempt p1 in {work}",
+                                     "2026-12-01T09:05:00Z", [(30, 10, 60, 20)], mention=work)
+        path = self.root / "collected.json"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(usage.main([str(self.work), "--since", STARTED, "--until", "2026-12-01T10:00:00Z",
+                                         "--claude-receipt", str(path), "--run-marker", "p1",
+                                         "--claude-root", str(claude), "--expected-stage", "run",
+                                         "--expected-stage", "plan 1",
+                                         "--unmeasured-stage", "plan review 0 requirements"]), 0)
+        self.start("planning", "p1")
+        self.run_cli("usage", "--attempt", "p1", "--file", str(path))
+        stored = self.stored(wg.USAGE)["attempts"]["p1"]
+        self.assertEqual(stored["expected"], ["run", "plan 1", "plan review 0 requirements"])
+        self.assertEqual([turn for session in stored["sessions"] for turn in session["turns"]],
+                         [{"id": "m0", "at": "2026-12-01T09:05:00+00:00",
+                           "fresh": 30, "cache_read": 60, "cache_write": 10, "output": 20}])
+        self.assertEqual(stored["gaps"], [{"stage": "plan review 0 requirements", "reason": "provider not measured"},
+                                          {"stage": "run", "reason": "transcript missing"}])
 
 
 class Report(unittest.TestCase):

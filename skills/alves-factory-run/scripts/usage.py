@@ -11,6 +11,13 @@ each stage it reports input (fresh + cache write + cache read), cache_write,
 cache_read and output. A source that is absent is listed in `missing`, never
 counted as zero. Prints the one-line Usage summary; --out (default
 <work-dir>/usage.json) gets the full table.
+
+    python usage.py <work-dir> --since <ISO-8601> --claude-receipt FILE --run-marker <attempt ID>
+                    [--expected-stage <stage> ...] [--unmeasured-stage <stage> ...]
+
+writes the attempt's Claude receipt instead (references/usage-record.md): each Claude
+turn with its message id, every stage the Run dispatched (--expected-stage to Claude,
+--unmeasured-stage to a provider the receipt cannot read), and each known gap.
 """
 
 import argparse
@@ -77,14 +84,23 @@ def mentions_work(raw, work_dir):
                for path in spellings)
 
 
-def claude_receipt(root, work_dir, since, until, expected=(), run_marker=None):
-    """Read timestamped Claude turns to deduplicate retries and apply a report cutoff."""
-    sessions, missing = [], []
-    root = Path(root)
-    if not root.is_dir():
-        return {"sessions": [], "missing": ["Claude transcripts unavailable"]}
+def claude_receipt(root, work_dir, since, until, expected=(), run_marker=None, unmeasured=()):
+    """Read timestamped Claude turns to deduplicate retries and apply a report cutoff.
 
-    for path in sorted(root.glob("**/*.jsonl")):
+    Each gap is structured in `gaps` (stage None for the whole Run) and a sentence in `missing`.
+    """
+    sessions, missing, gaps = [], [], set()
+
+    def gap(stage, reason, sentence):
+        gaps.add((stage, reason))
+        missing.append(sentence)
+
+    root = Path(root)
+    available = root.is_dir()
+    if not available:
+        gap(None, "Claude transcripts unavailable", "Claude transcripts unavailable")
+
+    for path in sorted(root.glob("**/*.jsonl")) if available else ():
         if datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc) < since:
             continue
         raw = path.read_text(encoding="utf-8", errors="replace")
@@ -131,14 +147,20 @@ def claude_receipt(root, work_dir, since, until, expected=(), run_marker=None):
             continue
         session_key = hashlib.sha256(str(session_id).encode()).hexdigest()
         if not turns or damaged:
-            missing.append(f"Claude {stage} transcript {session_key[:12]} is incomplete")
+            gap(stage, "transcript incomplete", f"Claude {stage} transcript {session_key[:12]} is incomplete")
         if turns:
             sessions.append({"id": session_key, "stage": stage, "started_at": started.isoformat(),
                              "turns": list(turns.values())})
 
     observed = {session["stage"] for session in sessions}
-    missing.extend(f"Claude {stage} transcript is missing" for stage in sorted(set(expected) - observed))
-    return {"sessions": sessions, "missing": sorted(set(missing))}
+    for stage in sorted(set(expected) - observed - set(unmeasured)) if available else ():
+        gap(stage, "transcript missing", f"Claude {stage} transcript is missing")
+    for stage in sorted(set(unmeasured)):
+        gap(stage, "provider not measured", f"{stage} ran on a provider this receipt does not measure")
+    return {"provider": "claude", "expected": list(dict.fromkeys([*expected, *unmeasured, *sorted(observed)])),
+            "sessions": sessions, "missing": sorted(set(missing)),
+            "gaps": [{"stage": stage, "reason": reason}
+                     for stage, reason in sorted(gaps, key=lambda item: (item[0] is not None, item[0] or "", item[1]))]}
 
 
 def claude_sessions(root, work_dir, since, until):
@@ -255,6 +277,8 @@ def main(argv=None):
     parser.add_argument("--claude-receipt", type=Path, help="write timestamped Claude turns and exit")
     parser.add_argument("--expected-stage", action="append", default=[],
                         help="a stage known to have dispatched Claude in this attempt")
+    parser.add_argument("--unmeasured-stage", action="append", default=[],
+                        help="a stage this attempt dispatched to a provider the receipt cannot read")
     parser.add_argument("--run-marker", help="unique run identity included in the relevant transcripts")
     parser.add_argument("--until", help="when it ended, ISO-8601 (default: now)")
     parser.add_argument("--out", type=Path)
@@ -268,8 +292,11 @@ def main(argv=None):
         path = args.work_dir.expanduser()
         work_dir = (path.as_posix() if path.root and not path.is_absolute() else str(path.resolve()))
         if args.claude_receipt:
+            stages = [*args.expected_stage, *args.unmeasured_stage]
+            if not all(STAGE.fullmatch(f"Factory usage stage: {stage}") for stage in stages):
+                raise ValueError("a stage label is lower-case letters, digits, spaces and hyphens")
             receipt = claude_receipt(args.claude_root, work_dir, since, until,
-                                     args.expected_stage, args.run_marker)
+                                     args.expected_stage, args.run_marker, args.unmeasured_stage)
             args.claude_receipt.write_text(json.dumps(receipt, separators=(",", ":")) + "\n",
                                            encoding="utf-8")
             print(json.dumps({"sessions": len(receipt["sessions"]), "missing": receipt["missing"]}))

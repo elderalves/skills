@@ -43,6 +43,8 @@ EVENT_KINDS = ("intervention", "defect", "repair", "replan-claimed", "promotion"
 RUNS = ("planning", "implementation")
 OUTCOMES = ("succeeded", "needs-human", "blocked", "handoff", "replanned", "failed")
 WEB_URL = re.compile(r"https?://\S+")
+COUNTS = ("fresh", "cache_read", "cache_write", "output")
+COLLECTION_FAILED = "Claude collection failed"
 
 
 class WorkflowError(Exception):
@@ -78,6 +80,40 @@ def web_link(value):
     if not title.strip() or not WEB_URL.fullmatch(url):
         raise WorkflowError(f"a link is <title>=<url>, not {value!r}")
     return {"title": title.strip(), "url": url}
+
+
+def parse_receipt(raw):
+    """A well-formed receipt's measurement fields. Nothing else reaches the shared record."""
+    def fail():
+        raise WorkflowError("invalid Claude usage receipt")
+
+    def text(value):
+        return value if isinstance(value, str) and value else fail()
+
+    def items(value):
+        return value if isinstance(value, list) else fail()
+
+    def fields(value):
+        return value if isinstance(value, dict) else fail()
+
+    def count(value):
+        return value if type(value) is int and value >= 0 else fail()
+
+    if fields(raw).get("provider") != "claude":
+        fail()
+    return {
+        "provider": "claude",
+        "expected": [text(stage) for stage in items(raw.get("expected"))],
+        "sessions": [{"id": text(session.get("id")), "stage": text(session.get("stage")),
+                      "started_at": utc(text(session.get("started_at"))),
+                      "turns": [{"id": text(turn.get("id")), "at": utc(text(turn.get("at"))),
+                                 **{name: count(turn.get(name)) for name in COUNTS}}
+                                for turn in map(fields, items(session.get("turns")))]}
+                     for session in map(fields, items(raw.get("sessions")))],
+        "missing": [text(line) for line in items(raw.get("missing"))],
+        "gaps": [{"stage": None if gap.get("stage") is None else text(gap.get("stage")),
+                  "reason": text(gap.get("reason"))} for gap in map(fields, items(raw.get("gaps")))],
+    }
 
 
 def normalized_ticket(ticket):
@@ -364,18 +400,14 @@ def run_action(args, store, workflow, instant):
         return {**decision, "reason": why}
 
     if args.action == "usage":
-        record = document(store, key, RECORD)
-        if not record:
-            raise WorkflowError("ticket has no Workflow record")
-        receipt = read_json(args.file)
-        if not isinstance(receipt.get("sessions"), list) or not isinstance(receipt.get("missing"), list):
-            raise WorkflowError("invalid Claude usage receipt")
-        if "attempt:" + args.event_id not in record["events"]:
-            raise WorkflowError("usage receipt has no recorded attempt")
-        attempts = document(store, key, USAGE, {"attempts": {}})
-        attempts["attempts"][args.event_id] = {**receipt, "workflow": record["workflow"]}
-        put(store, key, USAGE, attempts)
-        return {"recorded": args.event_id, "workflow": record["workflow"]}
+        start = run_start(document(store, key, RECORD), args.attempt)
+        receipt = parse_receipt(read_json(args.file)) if args.file else {
+            "provider": "claude", "expected": list(dict.fromkeys(args.expected_stage)), "sessions": [],
+            "missing": [COLLECTION_FAILED], "gaps": [{"stage": None, "reason": COLLECTION_FAILED}]}
+        usage = document(store, key, USAGE, {"attempts": {}})
+        usage.setdefault("attempts", {})[args.attempt] = {"workflow": start["workflow"], **receipt}
+        put(store, key, USAGE, usage)
+        return {"recorded": args.attempt, "workflow": start["workflow"]}
 
     if args.action == "event":
         if args.event_id.startswith(("attempt:", "finish:")):
@@ -539,6 +571,10 @@ def main(argv=None):
     parser.add_argument("--outcome", choices=OUTCOMES)
     parser.add_argument("--thread", help="the Run's thread URL")
     parser.add_argument("--link", action="append", default=[], help="a finish link, <title>=<url>")
+    parser.add_argument("--collection-failed", action="store_true",
+                        help="publish a receipt whose whole Run is a gap because collection failed")
+    parser.add_argument("--expected-stage", action="append", default=[],
+                        help="with --collection-failed, a stage the Run dispatched")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--dry-tracker", type=Path, help="use local tracker documents and never write to Linear")
     parser.add_argument("--workflow", choices=("standard", SKIPPING),
@@ -552,7 +588,7 @@ def main(argv=None):
         "adjudicate": ("ticket", "head"),
         "resolve-hold": ("ticket", "head", "file", "review", "verification"),
         "event": ("ticket", "kind", "event_id"),
-        "usage": ("ticket", "file", "event_id"), "scope": ("base", "head", "file"),
+        "usage": ("ticket", "attempt"), "scope": ("base", "head", "file"),
         "publish": ("ticket", "head", "review", "verification"),
         "complete": ("ticket", "head", "review", "verification", "ci"),
         "promote": ("ticket", "head", "ci"),
@@ -560,6 +596,8 @@ def main(argv=None):
     missing = [arg for arg in required.get(args.action, ()) if not getattr(args, arg)]
     if missing or (args.workflow and not args.dry_tracker):
         parser.error("missing arguments: " + ", ".join(missing or ["dry_tracker (--workflow is for dry runs)"]))
+    if args.action == "usage" and bool(args.file) == args.collection_failed:
+        parser.error("usage publishes either --file or --collection-failed")
     instant = now()
     try:
         entry = project.find(project.read_config(args.config), ref=args.ref, linear_project=args.project)
