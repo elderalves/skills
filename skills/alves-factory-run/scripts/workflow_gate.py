@@ -314,6 +314,13 @@ class DryTracker:
     def put_doc(self, ticket, title, content):
         self.path(ticket, title).write_text(content, encoding="utf-8")
 
+    def get_project_doc(self, project, title):
+        path = self.path(["project", project], title)
+        return {"content": path.read_text(encoding="utf-8")} if path.exists() else None
+
+    def put_project_doc(self, project, title, content):
+        self.path(["project", project], title).write_text(content, encoding="utf-8")
+
     def work_issue(self, ref):
         return {"identifier": ref, "project": {"name": self.project}}
 
