@@ -13,9 +13,13 @@ Maps an Upstream ticket to the project the factory works in. Example: [projects.
 ```json
 {
   "linear_team": "Alves",
+  "organizations": {
+    "<slug>": { "name": "Display Name" }
+  },
   "projects": [
     {
-      "match": "PROJ-",
+      "organization": "<slug>",
+      "matches": ["PROJ-"],
       "repo": "~/Projects/acme/repos/proj",
       "base_branch": "main",
       "upstream": { "type": "jira", "site": "example.atlassian.net" },
@@ -32,14 +36,16 @@ Maps an Upstream ticket to the project the factory works in. Example: [projects.
 - `design_council`, `design_councils`: the same for the design Council. See **Design** below.
 - `planner`: optional shared Planner seats for every project. See **Planner seats** below.
 - `planners`: optional named Planner seats that project entries refer to by name. See **Planner seats** below.
-- `projects`: tried in order; the first whose `match` is a prefix of the Upstream reference selects that prefix. Several entries may share one `match` when one Upstream tracker feeds several repos (a Jira project covering several apps): see **One prefix, several repos** below.
-  - `match`: a Jira key prefix (`PROJ-`), `github:<owner>/<repo>#` for GitHub Issues, or `linear-project:<Linear project name>` for **Native tickets**. A `linear-project:` entry matches a Factory ticket in that Linear project with no Upstream link; it never matches by prefix.
-  - `repo`: path of the project checkout on the runner: absolute, or starting with `~/` for the home directory, so one `projects.json` serves Windows, Linux and macOS. Keep checkouts at `~/Projects/<org>/repos/<name>` on every machine (on Windows a junction from `~/Projects` to another drive or folder works).
+- `organizations`: the Organizations table, keyed by slug, holding each Organization's display `name` and inheritable `defaults`.
+- `projects`: tried in order; the first with a `matches[]` entry that is a prefix of the Upstream reference selects that Match rule. Sibling entries within one Organization may share one Match rule when one Upstream tracker feeds several repos (a Jira project covering several apps): see **One prefix, several repos** below. A Match rule never spans two Organizations.
+  - `organization`: the slug of the one Organization the Project belongs to. Moving a Project between Organizations switches its inherited defaults.
+  - `matches`: the Project's Match rules (`string[]`, External only): a Jira key prefix (`PROJ-`) or `github:<owner>/<repo>#` for GitHub Issues. A Native Project (`upstream.type: "linear"`) omits `matches` and never matches by prefix.
+  - `repo`: path of the project checkout on the runner: absolute, or starting with `~/` for the home directory, so one `projects.json` serves Windows, Linux and macOS. Keep checkouts at `~/Projects/<organization>/repos/<name>` on every machine (on Windows a junction from `~/Projects` to another drive or folder works).
   - `base_branch`: the branch implementation branches start from and PRs target.
   - `upstream.type`: `jira`, `github` or `linear` (Native tickets), per [trackers.md](trackers.md); `upstream.site` is the Jira site, which `acli` must be signed in to.
   - `upstream.delivered_statuses`: optional; the Jira statuses that mean the work is already delivered, so planning stops (default `["Ready For Deploy", "Done"]`, compared ignoring case). A closed GitHub issue, and a ticket that links a PR merged into `base_branch`, count as delivered too.
-  - `upstream.file`: an object, which may be `{}`; the owner's opt-in to filing approved Discovered tickets on this Upstream tracker ([trackers.md](trackers.md), **Filing a Discovered ticket**). A `jira` or `github` entry needs it to run Discovery (see **Discovery** below); a Native entry files nothing upstream and leaves it out. Jira reads `project_key` (default: `match` without its trailing `-`), `issue_type` (default `Task`) and `labels` (a list, default none); GitHub needs no fields and files in the entry's repo. **The Jira project's default assignee must be Unassigned for filing:** `acli` cannot create a ticket unassigned, and a default assignee who is the owner fires the "assigned" rule before the Factory ticket is linked. A run that finds a default assignee on a new ticket reports it as `default_assignee`.
-  - `linear_project`: the Linear project the factory files this entry's Factory tickets in (`linear.py create --project`), so per-project T3 triggers see them. Native entries leave it out: their `match` names the project.
+  - `upstream.file`: an object, which may be `{}`; the owner's opt-in to filing approved Discovered tickets on this Upstream tracker ([trackers.md](trackers.md), **Filing a Discovered ticket**). A `jira` or `github` entry needs it to run Discovery (see **Discovery** below); a Native entry files nothing upstream and leaves it out. Jira reads `project_key` (default: `matches[0]` without its trailing `-`; explicitly required when the Project holds several Match rules), `issue_type` (default `Task`) and `labels` (a list, default none); GitHub needs no fields and files in the entry's repo. **The Jira project's default assignee must be Unassigned for filing:** `acli` cannot create a ticket unassigned, and a default assignee who is the owner fires the "assigned" rule before the Factory ticket is linked. A run that finds a default assignee on a new ticket reports it as `default_assignee`.
+  - `linear_project`: the Linear project the factory files this entry's Factory tickets in (`linear.py create --project`), so per-project T3 triggers see them. Every Project sets it, Native included; a Native Project omits `matches` instead of naming a Match rule.
   - `policy`: optional project policy override, layered over the owner's.
   - `workflow`: optional, `standard` (the default: every Plan gets a Council round) or `risk-based-review` (a Plan with no Risk flags skips it). [Workflows](workflows.md)
   - `github_account`: optional; the gh account that can reach the repo. See **GitHub account** below.
@@ -68,7 +74,7 @@ When several entries file into one Linear project (such as several Jira prefixes
 
 ```json
 {
-  "match": "PROJ-",
+  "matches": ["PROJ-"],
   "upstream": { "type": "jira", "site": "example.atlassian.net", "file": { "project_key": "PROJ", "labels": ["improvement"] } },
   "linear_project": "Proj",
   "discovery": { "max_new": 2, "scorer": { "target": { "providerInstanceId": "codex", "model": "gpt-6.2-sol" } } }
@@ -102,9 +108,9 @@ A named Council lets several entries share one set of seats, such as the three J
     }
   },
   "projects": [
-    { "match": "DXPX-", "council": "metronome" },
-    { "match": "RTP-", "council": "metronome" },
-    { "match": "PCS-", "council": "agilekit" }
+    { "linear_project": "Metronome", "council": "metronome" },
+    { "linear_project": "Empower Widgets", "council": "metronome" },
+    { "linear_project": "AgileKit", "council": "agilekit" }
   ]
 }
 ```
@@ -125,10 +131,10 @@ A seat names nothing else: the old `provider` label is gone, and a config that s
 The resolver snapshots the merged seats for one run and checks them against the policy:
 
 ```sh
-python <run-skill-dir>/scripts/council.py --project "PROJ-" [--linear-project <name>] [--policy <file> ...] --out <work-dir>/council.json --planner-out <work-dir>/planner.json
+python <run-skill-dir>/scripts/council.py --linear-project <name> [--policy <file> ...] --out <work-dir>/council.json --planner-out <work-dir>/planner.json
 ```
 
-`--project` is the exact `match` value of the entry already selected by the run, and `--linear-project` its `linear_project` when several entries share that match. `--policy` takes the same layers the run passes to the review (see **Policy files**). `--config <file>` overrides the default `~/.alves-factory/projects.json`. Exit `2` identifies an unreadable file, an invalid seat, an unknown Council or Planner name, a missing project, or a Council that cannot reach the policy's `min_models`. The resolver validates structure; the review checks each connection, model and option against T3's catalog before dispatch, and an unavailable seat stops the run Blocked.
+`--linear-project` names the resolved Project's `linear_project`. `--policy` takes the same layers the run passes to the review (see **Policy files**). `--config <file>` overrides the default `~/.alves-factory/projects.json`. Exit `2` identifies an unreadable file, an invalid seat, an unknown Council or Planner name, a missing project, or a Council that cannot reach the policy's `min_models`. The resolver validates structure; the review checks each connection, model and option against T3's catalog before dispatch, and an unavailable seat stops the run Blocked.
 
 The run passes `--council <work-dir>/council.json` to every review round. Each round writes the seats with the options actually sent to `round-<N>/council.json`, and the gate checks every review against it. Config edits affect new runs; an active run keeps its snapshot.
 
@@ -148,8 +154,8 @@ A planning run writes each Plan, and each Revise of it, in a fresh subagent on a
     "codex": { "plan": { "target": { "providerInstanceId": "codex", "model": "gpt-6.2-sol", "options": { "reasoningEffort": "high" } } } }
   },
   "projects": [
-    { "match": "PCS-", "planner": "codex" },
-    { "match": "RTP-", "linear_project": "Explore Frontend", "planner": { "revise": { "target": { "providerInstanceId": "claudeAgent", "model": "claude-opus-5-5" } } } }
+    { "linear_project": "AgileKit", "planner": "codex" },
+    { "linear_project": "Explore Frontend", "planner": { "revise": { "target": { "providerInstanceId": "claudeAgent", "model": "claude-opus-5-5" } } } }
   ]
 }
 ```
@@ -172,7 +178,7 @@ A project does design work (`alves-factory-design-explore`, spec `docs/factory/s
 
 ```json
 {
-  "match": "PCS-",
+  "linear_project": "AgileKit",
   "design": {
     "figma_file": "DxN7crZvRDKoixHuDOPwnE",
     "figma_server": "figma-fullsteam",
@@ -184,7 +190,7 @@ A project does design work (`alves-factory-design-explore`, spec `docs/factory/s
 **Design Council.** Its seats are `product-designer`, `art-director` and `design-system`, resolved like the plan Council: the [bundled design Council](../../alves-factory-design-review/assets/default-council.json) (`claude-opus-5-5`, `gpt-6.2-sol`, `claude-sonnet-5-5`), then the top-level `design_council`, then the entry's `design.council`, each layer replacing whole seats. The design gate's own rules apply on top: every seat must read images, no seat may use an excluded connection (Copilot, whose OAuth Figma rejects), and the Council needs at least the design policy's `min_models` distinct models (2).
 
 ```sh
-python <run-skill-dir>/scripts/council.py --design --project "PROJ-" [--linear-project <name>] [--policy <design policy file> ...] --out <design-dir>/design-council.json
+python <run-skill-dir>/scripts/council.py --design --linear-project <name> [--policy <design policy file> ...] --out <design-dir>/design-council.json
 ```
 
 Exit `2` names an invalid seat, an unknown name, a plan lens in a design Council, an excluded connection or a Council below the floor.
@@ -227,17 +233,17 @@ It writes an empty `credential.https://<host>.helper` (resetting the global help
 
 ## One prefix, several repos
 
-When one Upstream tracker holds work for several repos and no ticket field says which (the tracker's components or labels go unused), give each repo its own entry with the same `match` and a distinct `linear_project` ([ADR 0007](../../../docs/factory/adr/0007-triage-chooses-the-repo.md)):
+When one Upstream tracker holds work for several repos and no ticket field says which (the tracker's components or labels go unused), give each repo its own entry in one Organization sharing one Match rule in `matches[]` and a distinct `linear_project` ([ADR 0007](../../../docs/factory/adr/0007-triage-chooses-the-repo.md)):
 
 ```json
-{ "match": "RTP-", "repo": "~/Projects/gx/repos/empower-widgets", "base_branch": "master", "upstream": { "type": "jira", "site": "gridxissues.atlassian.net" }, "linear_project": "Empower Widgets" },
-{ "match": "RTP-", "repo": "~/Projects/gx/repos/explore-frontend", "base_branch": "master", "upstream": { "type": "jira", "site": "gridxissues.atlassian.net" }, "linear_project": "Explore Frontend" }
+{ "organization": "gridx", "matches": ["RTP-"], "repo": "~/Projects/gx/repos/empower-widgets", "base_branch": "master", "upstream": { "type": "jira", "site": "gridxissues.atlassian.net" }, "linear_project": "Empower Widgets" },
+{ "organization": "gridx", "matches": ["RTP-"], "repo": "~/Projects/gx/repos/explore-frontend", "base_branch": "master", "upstream": { "type": "jira", "site": "gridxissues.atlassian.net" }, "linear_project": "Explore Frontend" }
 ```
 
 - **Triage** chooses the repo from evidence in each candidate and files the Factory ticket in that entry's Linear project.
 - **Every later stage** resolves the entry from the upstream ref **and** the Factory ticket's Linear project, so a Linear project names one repo. Moving a Factory ticket to another Linear project moves its work to that repo.
 - **Per repo:** each entry has its own planning and implementation tasks (A, B, D in the [T3 wiring](../../../docs/factory/t3-wiring.md)) filtered by its Linear project. The prefix keeps one triage task and one sweep.
-- A prefix with one entry behaves as before; its `linear_project` must still match the Factory ticket's project.
+- A Match rule with one entry behaves as before; its `linear_project` must still match the Factory ticket's project. A Match rule never spans two Organizations.
 
 ## Resolving the project
 
@@ -249,9 +255,9 @@ python <alves-factory-run>/scripts/project.py --ref <upstream-ref> --candidates 
 python <alves-factory-run>/scripts/project.py --linear-project <name>             # the entry a Linear project names
 ```
 
-`--linear-project` alone resolves the entry a Linear project names: a Native ticket's `linear-project:` entry, or a non-Native entry with that `linear_project` (a Discovered ticket awaiting filing, and Discovery itself). When several non-Native entries share that Linear project, it picks the single one carrying `discovery` (see **Discovery**). Callers tell the two apart by the printed `match`: a `linear-project:` prefix is Native, anything else is not.
+`--linear-project` alone resolves the entry a Linear project names: a Native Project (which omits `matches`), or a non-Native entry with that `linear_project` (a Discovered ticket awaiting filing, and Discovery itself). When several non-Native entries share that Linear project, it picks the single one carrying `discovery` (see **Discovery**). Callers tell the two apart by the printed `matches`: omitted for a Native Project, non-empty otherwise.
 
-It applies the match rules above and prints the entry as JSON with `repo` absolute for this machine (`--candidates`: a list, skipping with a `warning:` any entry whose repo is missing here). Use that `repo`, never the raw value. `--ref` without `--linear-project` works only for a prefix with one entry. Exit `2` (no matching entry, an ambiguous ref, a shared prefix without distinct `linear_project`s, an unreadable config, or a `repo` that is not a directory here) and an unknown `upstream.type` stop the run as **Blocked**, with the resolver's message.
+It applies the Match rules above and prints the entry as JSON with `repo` absolute for this machine (`--candidates`: a list, skipping with a `warning:` any entry whose repo is missing here). Use that `repo`, never the raw value. `--ref` without `--linear-project` works only for a prefix with one entry. Exit `2` (no matching entry, an ambiguous ref, a shared Match rule without distinct `linear_project`s, an unreadable config, or a `repo` that is not a directory here) and an unknown `upstream.type` stop the run as **Blocked**, with the resolver's message.
 
 ## Policy files
 

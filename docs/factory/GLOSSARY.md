@@ -28,6 +28,20 @@ _Avoid_: original ticket, source ticket, Jira ticket
 A Factory ticket that is also the work's Upstream ticket, for a project with no Upstream tracker of its own: the owner, or Discovery, files the work directly in the Factory tracker.
 _Avoid_: internal ticket, Linear-only ticket, self-ticket
 
+## Organization and projects
+
+**Organization**:
+The mandatory parent entity above Projects: a globally unique lowercase kebab-case slug `id` paired with a required, unique display `name`, holding `0..N` Projects. An empty (`0`-Project) Organization is valid. Deleting one is blocked while any Project belongs to it; renaming edits only the display `name`.
+_Avoid_: org
+
+**Project**:
+A configured repo checkout belonging to exactly one Organization (`organization`), pairing one globally unique `linear_project` with one `repo`. All behavioral config lives on the Project, which runs in a single Upstream mode: Native (no Upstream tracker) or External (Jira or GitHub) with its Match rules.
+_Avoid_: repo (alone)
+
+**Match rule**:
+A routing pattern on an External Project (`matches[]`), with no per-match behavioral overrides: a Jira key prefix (`PCS-`) or `github:<owner>/<repo>#`. Sibling Projects within one Organization may share a Match rule when one Upstream tracker feeds several repos; a Match rule never spans two Organizations.
+_Avoid_: match (alone), prefix (alone)
+
 ## Discovery
 
 **Discovery**:
