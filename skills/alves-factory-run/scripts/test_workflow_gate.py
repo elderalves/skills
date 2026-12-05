@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -177,6 +178,92 @@ class WorkflowGate(unittest.TestCase):
         self.assertEqual(self.run_cli("replan")["decision"], "stop")
         self.assertEqual(self.decide()["decision"], "full-review")
         self.assertEqual(self.claim("--skipped")["decision"], "replan")
+
+    def test_published_definitions_are_fresh_and_cover_the_gate_workflows(self):
+        script = Path(__file__).with_name("workflow_definitions.py")
+        published = script.with_name("workflow-definitions.json").read_text(encoding="utf-8")
+        generated = subprocess.run([sys.executable, str(script)], capture_output=True, check=True, text=True).stdout
+        self.assertEqual(published, generated)
+        checked = subprocess.run([sys.executable, str(script), "--check"], capture_output=True)
+        self.assertEqual(checked.returncode, 0, checked.stderr.decode())
+        definitions = json.loads(published)
+        self.assertEqual(definitions["schemaVersion"], 1)
+        self.assertEqual(set(definitions["workflows"]), {"standard", "risk-based-review"})
+        common = {"ready", "plan", "gate", "council", "escalation", "approved",
+                  "implementation", "checks", "merge", "replan"}
+        for name, workflow in definitions["workflows"].items():
+            with self.subTest(workflow=name):
+                self.assertEqual(workflow["id"], name)
+                self.assertEqual(workflow["initialStageId"], "ready")
+                ids = [stage["id"] for stage in workflow["stages"]]
+                self.assertEqual(len(ids), len(set(ids)))
+                self.assertEqual(set(ids), common | ({"skip"} if name == "risk-based-review" else set()))
+                edges = workflow["transitions"]
+                self.assertEqual(len(edges), len({edge["id"] for edge in edges}))
+                for edge in edges:
+                    self.assertIn(edge["from"], ids)
+                    self.assertIn(edge["to"], ids)
+                self.assertTrue(all(stage["title"] and stage["description"] for stage in workflow["stages"]))
+
+    def test_published_review_routes_match_dry_run_decisions_and_file_boundary(self):
+        definitions = json.loads(Path(__file__).with_name("workflow-definitions.json").read_text(encoding="utf-8"))
+        standard = definitions["workflows"]["standard"]
+        risk = definitions["workflows"]["risk-based-review"]
+        self.set_workflow("standard")
+        self.assertEqual(self.decide(tracker="parity-standard")["decision"], "full-review")
+        standard_routes = [edge for edge in standard["transitions"] if edge["from"] == "gate"]
+        self.assertEqual([(edge["to"], edge["conditional"]) for edge in standard_routes], [("council", False)])
+        self.set_workflow("risk-based-review")
+        risk_routes = [edge for edge in risk["transitions"] if edge["from"] == "gate"]
+        self.assertEqual({(edge["to"], edge["conditional"]) for edge in risk_routes},
+                         {("council", True), ("skip", True)})
+        skip = next(stage for stage in risk["stages"] if stage["id"] == "skip")
+        self.assertIn("At most 15 files.", skip["rules"])
+        for count, decision in ((15, "review-skipped"), (16, "full-review")):
+            text = plan(self.base, path="src/f0.css").replace("- Modify: `src/f0.css`",
+                                                           "\n".join(f"- Modify: `src/f{n}.css`" for n in range(count)))
+            (self.work / "PLAN.md").write_text(text, encoding="utf-8")
+            with self.subTest(files=count):
+                self.assertEqual(self.decide(tracker=f"parity-{count}")["decision"], decision)
+
+    def test_published_skip_prerequisites_fall_back_to_full_review_in_dry_runs(self):
+        definitions = json.loads(Path(__file__).with_name("workflow-definitions.json").read_text(encoding="utf-8"))
+        skip = next(stage for stage in definitions["workflows"]["risk-based-review"]["stages"] if stage["id"] == "skip")
+        self.assertIn("No Risk flags or Blockers.", skip["rules"])
+        self.assertIn("No approved UX acceptance contract or Design handoff.", skip["rules"])
+        self.assertIn("Verifiable tasks, Plan revision, and base commit, with unambiguous repository file paths.",
+                      skip["rules"])
+        cases = [
+            ("risk", plan(self.base, flags="[auth]"), []),
+            ("blocker", plan(self.base).replace("blockers: []", "blockers: [q1]"), []),
+            ("protected", plan(self.base), ["--protected"]),
+            ("ambiguous-path", plan(self.base, path="src/../secret.css"), []),
+            ("missing-task-files", plan(self.base).replace("**Files:**", "**Work:**"), []),
+            ("missing-revision", plan(self.base).replace("revision: 0", ""), []),
+            ("mismatched-base", plan("a" * 40), []),
+        ]
+        for name, text, options in cases:
+            (self.work / "PLAN.md").write_text(text, encoding="utf-8")
+            with self.subTest(prerequisite=name):
+                self.assertEqual(self.decide(*options, tracker=f"parity-{name}")["decision"], "full-review")
+
+    def test_published_replan_returns_to_ready_and_forces_council(self):
+        definitions = json.loads(Path(__file__).with_name("workflow-definitions.json").read_text(encoding="utf-8"))
+        risk = definitions["workflows"]["risk-based-review"]
+        skip = next(stage for stage in risk["stages"] if stage["id"] == "skip")
+        self.assertIn("A Plan returned for replanning must receive full Council review.", skip["rules"])
+        self.assertEqual(self.decide()["decision"], "review-skipped")
+        self.assertEqual(self.run_cli("replan")["decision"], "replan")
+        statuses = [json.loads(path.read_text(encoding="utf-8"))
+                    for path in (self.root / "tracker").glob("*-status.json")]
+        self.assertEqual(statuses, [{"ticket": "ALV-1", "status": "Ready"}])
+        self.assertEqual(self.decide(attempt="p2")["decision"], "full-review")
+        routes = {(edge["from"], edge["to"]): edge for edge in risk["transitions"]}
+        for edge in (("implementation", "replan"), ("checks", "replan"), ("replan", "ready"),
+                     ("ready", "plan"), ("plan", "gate"), ("gate", "council")):
+            self.assertIn(edge, routes)
+        self.assertIn("next Planning Run must take the gate-to-council path", routes["replan", "ready"]["explanation"])
+        self.assertEqual(self.run_cli("replan")["decision"], "stop")
 
     def test_skipped_claim_without_a_gate_decision_restores_full_review(self):
         self.assertEqual(self.claim("--skipped", tracker="empty")["decision"], "replan")
