@@ -12,6 +12,8 @@ LINEAR_ALVES_API_KEY=... line in the factory home's .env (factory_home.py). Ever
     python linear.py set-label <issue> <label>          # replaces any label sharing the prefix before ':'
     python linear.py put-doc <issue> --title <t> --file <f>   # creates, or updates the doc with that title
     python linear.py get-doc <issue> --title <t> [--out <f>]  # prints the doc, or writes its content to <f>
+    python linear.py put-project-doc <project> --title <t> --file <f>   # the same for a Linear project's doc
+    python linear.py get-project-doc <project> --title <t> [--out <f>]
     python linear.py comment <issue> --file <f>
     python linear.py comments <issue> [--since <iso-datetime>]
     python linear.py list --team <name> --project <name> --state <s> [--state <s> ...]
@@ -388,6 +390,41 @@ class Linear:
         return self.gql("query($id: String!) { document(id: $id) { id title url content updatedAt } }",
                         {"id": matches[0]["id"]})["document"]
 
+    def project_documents(self, name):
+        """The Linear project named name, ignoring case, with its documents' ids and titles."""
+        projects = self.gql(
+            # One project keeps the query within Linear's complexity limit.
+            "query($name: String!) { projects(first: 1, filter: { name: { eqIgnoreCase: $name } }) "
+            "{ nodes { id name documents(first: 250) { nodes { id title } } } } }",
+            {"name": name},
+        )["projects"]["nodes"]
+        if not projects:
+            raise LinearError(f"no Linear project named {name!r}")
+        return projects[0]
+
+    def get_project_doc(self, project, title):
+        """The project's document titled title, or None when it has none."""
+        matches = [d for d in self.project_documents(project)["documents"]["nodes"] if d["title"] == title]
+        if not matches:
+            return None
+        return self.gql("query($id: String!) { document(id: $id) { id title url content updatedAt } }",
+                        {"id": matches[0]["id"]})["document"]
+
+    def put_project_doc(self, project, title, content):
+        found = self.project_documents(project)
+        existing = [d for d in found["documents"]["nodes"] if d["title"] == title]
+        if existing:
+            return self.gql(
+                "mutation($id: String!, $input: DocumentUpdateInput!) { documentUpdate(id: $id, input: $input) "
+                "{ document { id title url } } }",
+                {"id": existing[0]["id"], "input": {"content": content}},
+            )["documentUpdate"]["document"]
+        return self.gql(
+            "mutation($input: DocumentCreateInput!) { documentCreate(input: $input) "
+            "{ document { id title url } } }",
+            {"input": {"title": title, "content": content, "projectId": found["id"]}},
+        )["documentCreate"]["document"]
+
     def comment(self, ref, body):
         if not body.lstrip().startswith(MARKER):
             body = f"{MARKER}\n\n{body}"
@@ -520,6 +557,12 @@ def main(argv=None, linear=None):
     p.add_argument("issue")
     p.add_argument("--title", required=True)
     p.add_argument("--out", type=Path)
+    for name in ("put-project-doc", "get-project-doc"):
+        p = sub.add_parser(name)
+        p.add_argument("project")
+        p.add_argument("--title", required=True)
+        p.add_argument(*(("--file",) if name.startswith("put") else ("--out",)), type=Path,
+                       required=name.startswith("put"))
     p = sub.add_parser("comment")
     p.add_argument("issue")
     p.add_argument("--file", type=Path, required=True)
@@ -571,6 +614,15 @@ def main(argv=None, linear=None):
             result = linear.put_doc(args.issue, args.title, read(args.file))
         elif args.command == "get-doc":
             result = linear.get_doc(args.issue, args.title)
+            if args.out:
+                args.out.write_text(result.get("content") or "", encoding="utf-8")
+                result = {k: v for k, v in result.items() if k != "content"} | {"written": str(args.out)}
+        elif args.command == "put-project-doc":
+            result = linear.put_project_doc(args.project, args.title, read(args.file))
+        elif args.command == "get-project-doc":
+            result = linear.get_project_doc(args.project, args.title)
+            if result is None:
+                raise LinearError(f"project {args.project!r} has no document titled {args.title!r}")
             if args.out:
                 args.out.write_text(result.get("content") or "", encoding="utf-8")
                 result = {k: v for k, v in result.items() if k != "content"} | {"written": str(args.out)}

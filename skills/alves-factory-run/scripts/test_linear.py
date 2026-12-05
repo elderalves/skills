@@ -184,6 +184,30 @@ class LinearTests(unittest.TestCase):
         with self.assertRaises(LinearError):
             Linear(fake).get_doc("ALV-1", "Missing")
 
+    def test_project_docs_are_found_by_project_name_and_title(self):
+        def project(*titles):
+            return {"projects": {"nodes": [{"id": "p1", "name": "Factory: Solo Dev", "documents": {"nodes": [
+                {"id": f"d-{title}", "title": title} for title in titles]}}]}}
+        doc = {"document": {"id": "d-Token coverage", "title": "Token coverage", "url": "u"}}
+        fake = Fake({"projects(": project("Notes"), "documentCreate": {"documentCreate": doc},
+                     "documentUpdate": {"documentUpdate": doc},
+                     "document(id": {"document": {"id": "d-Token coverage", "content": "{}"}}})
+        store = Linear(fake)
+        self.assertIsNone(store.get_project_doc("factory: solo dev", "Token coverage"))
+        store.put_project_doc("Factory: Solo Dev", "Token coverage", "{}")
+        self.assertEqual(fake.called("documentCreate")[0]["input"],
+                         {"title": "Token coverage", "content": "{}", "projectId": "p1"})
+        fake.answers["projects("] = project("Notes", "Token coverage")
+        store.put_project_doc("Factory: Solo Dev", "Token coverage", '{"workflows": {}}')
+        self.assertEqual(fake.called("documentUpdate")[0],
+                         {"id": "d-Token coverage", "input": {"content": '{"workflows": {}}'}})
+        self.assertEqual(store.get_project_doc("Factory: Solo Dev", "Token coverage")["content"], "{}")
+        self.assertEqual(fake.called("projects(")[0], {"name": "factory: solo dev"})
+        fake.answers["projects("] = {"projects": {"nodes": []}}
+        with self.assertRaises(LinearError):
+            store.put_project_doc("Nope", "Token coverage", "{}")
+        self.assertEqual(len(fake.called("documentCreate")), 1)
+
     def test_comment_adds_marker_once(self):
         fake = Fake({"commentCreate": {"commentCreate": {"comment": {"id": "c"}}}, "issue(id": {"issue": issue()}})
         Linear(fake).comment("ALV-1", "hello")
