@@ -25,6 +25,7 @@ from pathlib import Path, PurePosixPath
 
 import linear
 import plan_reuse
+from usage import FIELDS
 from factory_home import factory_home
 
 REVIEW_SCRIPTS = Path(__file__).resolve().parents[2] / "alves-factory-review" / "scripts"
@@ -43,7 +44,6 @@ EVENT_KINDS = ("intervention", "defect", "repair", "replan-claimed", "promotion"
 RUNS = ("planning", "implementation")
 OUTCOMES = ("succeeded", "needs-human", "blocked", "handoff", "replanned", "failed")
 WEB_URL = re.compile(r"https?://\S+")
-COUNTS = ("fresh", "cache_read", "cache_write", "output")
 COLLECTION_FAILED = "Claude collection failed"
 
 
@@ -107,7 +107,7 @@ def parse_receipt(raw):
         "sessions": [{"id": text(session.get("id")), "stage": text(session.get("stage")),
                       "started_at": utc(text(session.get("started_at"))),
                       "turns": [{"id": text(turn.get("id")), "at": utc(text(turn.get("at"))),
-                                 **{name: count(turn.get(name)) for name in COUNTS}}
+                                 **{name: count(turn.get(name)) for name in FIELDS}}
                                 for turn in map(fields, items(session.get("turns")))]}
                      for session in map(fields, items(raw.get("sessions")))],
         "missing": [text(line) for line in items(raw.get("missing"))],
