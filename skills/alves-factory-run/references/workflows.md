@@ -13,6 +13,27 @@ All commands use `python <run-skill-dir>/scripts/workflow_gate.py <action> --ref
 
 A dry run passes `--dry-tracker <work-dir>/workflow-tracker` to every command, and the implementation dry run reuses that tracker and the planning artifacts. Nothing is written to Linear or upstream. `--workflow standard|risk-based-review` tries a Workflow other than the project's, in dry runs only.
 
+## Read-only definitions
+
+Control Center reads `scripts/workflow-definitions.json` from the installed `alves-factory-run` skill. The version 1 document describes each Workflow's stages and transitions. It grants no execution or editing permissions.
+
+Regenerate the artifact after changing the gate rules:
+
+```sh
+python skills/alves-factory-run/scripts/workflow_definitions.py --out skills/alves-factory-run/scripts/workflow-definitions.json
+```
+
+Before publishing the skill, run these checks from the repository root:
+
+```sh
+python skills/alves-factory-run/scripts/workflow_definitions.py --check
+python -m unittest discover -s skills/alves-factory-run/scripts -p test_workflow_gate.py
+```
+
+The generator imports the supported Workflow IDs and the gate's file limit. The dry-run tests compare the published review paths with actual decisions, including failed skip prerequisites, the 15/16-file boundary, and a skipped Plan's return through Ready to full Council review.
+
+The JSON contract has `schemaVersion: 1` and a `workflows` object keyed by stable Workflow ID. Each Workflow has `id`, `label`, `summary`, `initialStageId`, `stages`, and `transitions`. Each stage has `id`, `title`, `hint`, `tone`, `description`, and a `rules` string array. Tone is `default`, `positive`, or `warning`. Each transition has a stable `id`, `from` and `to` stage IDs, `conditional`, `shortCondition`, and `explanation`. Consumers ignore additive fields, reject unsupported versions and invalid graphs, and preserve explicit unknown Workflow IDs as diagnostics.
+
 ## Planning
 
 1. **Before reusing a Plan** (step 3b), run `status`. A `replan` event without `replan-claimed` means a Diff review sent the Plan back: record `event --kind replan-claimed --event-id replan-claimed`, have the Planner start fresh with the findings in the event, and expect a Council round.

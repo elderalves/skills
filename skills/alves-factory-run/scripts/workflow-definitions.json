@@ -1,0 +1,503 @@
+{
+  "schemaVersion": 1,
+  "workflows": {
+    "standard": {
+      "id": "standard",
+      "label": "standard",
+      "summary": "Every Plan receives full Council review.",
+      "initialStageId": "ready",
+      "stages": [
+        {
+          "id": "ready",
+          "title": "Ready",
+          "hint": "Start or resume Planning",
+          "tone": "default",
+          "description": "The configured Project's effective Workflow governs the next Planning Run.",
+          "rules": [
+            "A resolved Escalation returns here.",
+            "A Plan returned for replanning must receive full Council review."
+          ]
+        },
+        {
+          "id": "plan",
+          "title": "Planning",
+          "hint": "Publish a verifiable Plan",
+          "tone": "default",
+          "description": "The Planner investigates the ticket and publishes its Plan, tasks, Risk flags, and Blockers.",
+          "rules": [
+            "Unresolved questions, Blockers, or unaccepted escalate-tier Risk flags escalate to Needs Human."
+          ]
+        },
+        {
+          "id": "gate",
+          "title": "Workflow decision",
+          "hint": "Every Plan gets Council review",
+          "tone": "default",
+          "description": "The standard Workflow sends every Plan to full Council review.",
+          "rules": []
+        },
+        {
+          "id": "council",
+          "title": "Council review",
+          "hint": "Review, revise, or escalate",
+          "tone": "default",
+          "description": "The Council reviews the Plan against the effective Gate policy.",
+          "rules": [
+            "Required revisions receive another Council round unless the Gate chooses a Closing Revise.",
+            "A Closing Revise publishes the final revision and checks declared flags without another Council round.",
+            "Unresolved owner questions or escalate-tier Risk flags escalate to Needs Human.",
+            "At the revision cap, Blockers, escalate-tier flags, a strict Plan, or a seat below weak_below escalate."
+          ]
+        },
+        {
+          "id": "escalation",
+          "title": "Needs Human",
+          "hint": "Resolve the Escalation, then return to Ready",
+          "tone": "warning",
+          "description": "Planning pauses while the owner answers the Escalation.",
+          "rules": [
+            "Record the answer on the Factory ticket and return it to Ready to resume Planning."
+          ]
+        },
+        {
+          "id": "approved",
+          "title": "Plan Approved",
+          "hint": "Implementation can claim the Plan",
+          "tone": "positive",
+          "description": "The Plan has Council approval or a bound skipped-review Gate decision.",
+          "rules": []
+        },
+        {
+          "id": "implementation",
+          "title": "Implementation",
+          "hint": "Build and verify the approved tasks",
+          "tone": "default",
+          "description": "Implementation follows the approved Plan and verifies the resulting changes.",
+          "rules": []
+        },
+        {
+          "id": "checks",
+          "title": "Diff review & PR checks",
+          "hint": "Review the exact PR commit",
+          "tone": "default",
+          "description": "Diff review, local verification, and configured PR checks must pass for the same commit.",
+          "rules": [
+            "Repair actionable findings and rerun the checks for the new commit.",
+            "A replan returns to Ready and then full Council review.",
+            "Exposure holds block publication until resolved.",
+            "PR promotion follows the Project's effective pr_ready setting.",
+            "Promotion requires recorded completion and passing checks for the current PR commit."
+          ]
+        },
+        {
+          "id": "merge",
+          "title": "PR merge",
+          "hint": "Deliver the reviewed change",
+          "tone": "positive",
+          "description": "Merge the approved PR after its review and checks satisfy the repository's requirements.",
+          "rules": []
+        },
+        {
+          "id": "replan",
+          "title": "Replan",
+          "hint": "Ready, then full Council review",
+          "tone": "warning",
+          "description": "Keep the implementation attempt's commits and return the Factory ticket to Ready with the findings.",
+          "rules": [
+            "A returned Plan cannot skip Council review.",
+            "Only one automatic replan is allowed; a second stops Blocked."
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "ready-to-plan",
+          "from": "ready",
+          "to": "plan",
+          "conditional": false,
+          "shortCondition": "Begin Planning",
+          "explanation": "Start or resume Planning for the configured Project."
+        },
+        {
+          "id": "plan-to-gate",
+          "from": "plan",
+          "to": "gate",
+          "conditional": false,
+          "shortCondition": "Plan published",
+          "explanation": "Evaluate the published Plan under the effective Workflow."
+        },
+        {
+          "id": "plan-to-escalation",
+          "from": "plan",
+          "to": "escalation",
+          "conditional": true,
+          "shortCondition": "Owner input needed",
+          "explanation": "Unresolved questions, Blockers, or unaccepted escalate-tier Risk flags pause Planning in Needs Human."
+        },
+        {
+          "id": "gate-to-council",
+          "from": "gate",
+          "to": "council",
+          "conditional": false,
+          "shortCondition": "Full review required",
+          "explanation": "Every standard Plan receives full Council review."
+        },
+        {
+          "id": "council-to-approved",
+          "from": "council",
+          "to": "approved",
+          "conditional": true,
+          "shortCondition": "Council approves or Closing Revise completes",
+          "explanation": "The Gate approves implementation, or the Closing Revise publishes its final Plan and passes the declared-flag check without another Council round."
+        },
+        {
+          "id": "council-to-council",
+          "from": "council",
+          "to": "council",
+          "conditional": true,
+          "shortCondition": "Revision required",
+          "explanation": "Revise the Plan and run the next Council round under the effective policy."
+        },
+        {
+          "id": "council-to-escalation",
+          "from": "council",
+          "to": "escalation",
+          "conditional": true,
+          "shortCondition": "Owner input needed",
+          "explanation": "Unresolved owner questions or escalate-tier Risk flags pause Planning in Needs Human. At the revision cap, Blockers, escalate-tier flags, a strict Plan, or a seat below weak_below escalate."
+        },
+        {
+          "id": "escalation-to-ready",
+          "from": "escalation",
+          "to": "ready",
+          "conditional": true,
+          "shortCondition": "Escalation resolved",
+          "explanation": "Record the owner's answer and return the ticket to Ready to resume Planning."
+        },
+        {
+          "id": "approved-to-implementation",
+          "from": "approved",
+          "to": "implementation",
+          "conditional": false,
+          "shortCondition": "Claim approved Plan",
+          "explanation": "Implementation claims the approved Plan and validates any bound skipped-review inputs."
+        },
+        {
+          "id": "implementation-to-checks",
+          "from": "implementation",
+          "to": "checks",
+          "conditional": false,
+          "shortCondition": "Tasks verified",
+          "explanation": "Review the diff and PR checks for the exact commit."
+        },
+        {
+          "id": "implementation-to-replan",
+          "from": "implementation",
+          "to": "replan",
+          "conditional": true,
+          "shortCondition": "Plan needs revision",
+          "explanation": "Work requiring a revised Plan returns to Ready with its findings."
+        },
+        {
+          "id": "checks-to-replan",
+          "from": "checks",
+          "to": "replan",
+          "conditional": true,
+          "shortCondition": "Diff review requires a replan",
+          "explanation": "Preserve the attempt and return through Ready to full Council review."
+        },
+        {
+          "id": "checks-to-checks",
+          "from": "checks",
+          "to": "checks",
+          "conditional": true,
+          "shortCondition": "Repair or resolve a hold",
+          "explanation": "Repair findings or resolve exposure holds, then verify and review the new exact commit."
+        },
+        {
+          "id": "checks-to-merge",
+          "from": "checks",
+          "to": "merge",
+          "conditional": true,
+          "shortCondition": "Reviewed, checked, and promoted",
+          "explanation": "Completion and promotion require passing evidence for the current PR commit. Promotion follows the Project's effective pr_ready setting."
+        },
+        {
+          "id": "replan-to-ready",
+          "from": "replan",
+          "to": "ready",
+          "conditional": true,
+          "shortCondition": "First automatic replan",
+          "explanation": "The ticket returns to Ready. The next Planning Run must take the gate-to-council path. A second automatic replan stops Blocked."
+        }
+      ]
+    },
+    "risk-based-review": {
+      "id": "risk-based-review",
+      "label": "risk-based-review",
+      "summary": "Eligible Plans skip Council review; replanned or ineligible Plans receive full Council review.",
+      "initialStageId": "ready",
+      "stages": [
+        {
+          "id": "ready",
+          "title": "Ready",
+          "hint": "Start or resume Planning",
+          "tone": "default",
+          "description": "The configured Project's effective Workflow governs the next Planning Run.",
+          "rules": [
+            "A resolved Escalation returns here.",
+            "A Plan returned for replanning must receive full Council review."
+          ]
+        },
+        {
+          "id": "plan",
+          "title": "Planning",
+          "hint": "Publish a verifiable Plan",
+          "tone": "default",
+          "description": "The Planner investigates the ticket and publishes its Plan, tasks, Risk flags, and Blockers.",
+          "rules": [
+            "Unresolved questions, Blockers, or unaccepted escalate-tier Risk flags escalate to Needs Human."
+          ]
+        },
+        {
+          "id": "gate",
+          "title": "Workflow decision",
+          "hint": "Choose a review route",
+          "tone": "default",
+          "description": "Every skip requirement must hold; any failure or a replan requires full Council review.",
+          "rules": []
+        },
+        {
+          "id": "council",
+          "title": "Council review",
+          "hint": "Review, revise, or escalate",
+          "tone": "default",
+          "description": "The Council reviews the Plan against the effective Gate policy.",
+          "rules": [
+            "Required revisions receive another Council round unless the Gate chooses a Closing Revise.",
+            "A Closing Revise publishes the final revision and checks declared flags without another Council round.",
+            "Unresolved owner questions or escalate-tier Risk flags escalate to Needs Human.",
+            "At the revision cap, Blockers, escalate-tier flags, a strict Plan, or a seat below weak_below escalate."
+          ]
+        },
+        {
+          "id": "skip",
+          "title": "Council review skipped",
+          "hint": "Eligible Plan proceeds to Plan Approved",
+          "tone": "positive",
+          "description": "Every skip requirement must hold.",
+          "rules": [
+            "No Risk flags or Blockers.",
+            "No UX-CANDIDATE or UX-CANDIDATE:* label, UX acceptance document, or Design handoff.",
+            "Verifiable tasks, Plan revision, and base commit, with unambiguous repository file paths.",
+            "At most 15 files.",
+            "A Plan returned for replanning must receive full Council review.",
+            "Approval binds the exact Plan, ticket requirements, base commit, and effective policy."
+          ]
+        },
+        {
+          "id": "escalation",
+          "title": "Needs Human",
+          "hint": "Resolve the Escalation, then return to Ready",
+          "tone": "warning",
+          "description": "Planning pauses while the owner answers the Escalation.",
+          "rules": [
+            "Record the answer on the Factory ticket and return it to Ready to resume Planning."
+          ]
+        },
+        {
+          "id": "approved",
+          "title": "Plan Approved",
+          "hint": "Implementation can claim the Plan",
+          "tone": "positive",
+          "description": "The Plan has Council approval or a bound skipped-review Gate decision.",
+          "rules": [
+            "A skipped Plan is revalidated against the current approval inputs before implementation."
+          ]
+        },
+        {
+          "id": "implementation",
+          "title": "Implementation",
+          "hint": "Build and verify the approved tasks",
+          "tone": "default",
+          "description": "Implementation follows the approved Plan and verifies the resulting changes.",
+          "rules": [
+            "A skipped Plan with changed approval inputs returns to Ready for full review.",
+            "Changes outside a skipped Plan's named files require a replan."
+          ]
+        },
+        {
+          "id": "checks",
+          "title": "Diff review & PR checks",
+          "hint": "Review the exact PR commit",
+          "tone": "default",
+          "description": "Diff review, local verification, and configured PR checks must pass for the same commit.",
+          "rules": [
+            "Repair actionable findings and rerun the checks for the new commit.",
+            "A replan returns to Ready and then full Council review.",
+            "Exposure holds block publication until resolved.",
+            "A skipped Plan's PR stays a draft until the owner promotes it; automatic promotion is disabled.",
+            "Promotion requires recorded completion and passing checks for the current PR commit."
+          ]
+        },
+        {
+          "id": "merge",
+          "title": "PR merge",
+          "hint": "Deliver the reviewed change",
+          "tone": "positive",
+          "description": "Merge the approved PR after its review and checks satisfy the repository's requirements.",
+          "rules": []
+        },
+        {
+          "id": "replan",
+          "title": "Replan",
+          "hint": "Ready, then full Council review",
+          "tone": "warning",
+          "description": "Keep the implementation attempt's commits and return the Factory ticket to Ready with the findings.",
+          "rules": [
+            "A returned Plan cannot skip Council review.",
+            "Only one automatic replan is allowed; a second stops Blocked."
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "ready-to-plan",
+          "from": "ready",
+          "to": "plan",
+          "conditional": false,
+          "shortCondition": "Begin Planning",
+          "explanation": "Start or resume Planning for the configured Project."
+        },
+        {
+          "id": "plan-to-gate",
+          "from": "plan",
+          "to": "gate",
+          "conditional": false,
+          "shortCondition": "Plan published",
+          "explanation": "Evaluate the published Plan under the effective Workflow."
+        },
+        {
+          "id": "plan-to-escalation",
+          "from": "plan",
+          "to": "escalation",
+          "conditional": true,
+          "shortCondition": "Owner input needed",
+          "explanation": "Unresolved questions, Blockers, or unaccepted escalate-tier Risk flags pause Planning in Needs Human."
+        },
+        {
+          "id": "gate-to-council",
+          "from": "gate",
+          "to": "council",
+          "conditional": true,
+          "shortCondition": "Skip requirements fail or after a replan",
+          "explanation": "Full Council review runs whenever any skip requirement fails or after a replan."
+        },
+        {
+          "id": "council-to-approved",
+          "from": "council",
+          "to": "approved",
+          "conditional": true,
+          "shortCondition": "Council approves or Closing Revise completes",
+          "explanation": "The Gate approves implementation, or the Closing Revise publishes its final Plan and passes the declared-flag check without another Council round."
+        },
+        {
+          "id": "council-to-council",
+          "from": "council",
+          "to": "council",
+          "conditional": true,
+          "shortCondition": "Revision required",
+          "explanation": "Revise the Plan and run the next Council round under the effective policy."
+        },
+        {
+          "id": "council-to-escalation",
+          "from": "council",
+          "to": "escalation",
+          "conditional": true,
+          "shortCondition": "Owner input needed",
+          "explanation": "Unresolved owner questions or escalate-tier Risk flags pause Planning in Needs Human. At the revision cap, Blockers, escalate-tier flags, a strict Plan, or a seat below weak_below escalate."
+        },
+        {
+          "id": "escalation-to-ready",
+          "from": "escalation",
+          "to": "ready",
+          "conditional": true,
+          "shortCondition": "Escalation resolved",
+          "explanation": "Record the owner's answer and return the ticket to Ready to resume Planning."
+        },
+        {
+          "id": "approved-to-implementation",
+          "from": "approved",
+          "to": "implementation",
+          "conditional": false,
+          "shortCondition": "Claim approved Plan",
+          "explanation": "Implementation claims the approved Plan and validates any bound skipped-review inputs."
+        },
+        {
+          "id": "implementation-to-checks",
+          "from": "implementation",
+          "to": "checks",
+          "conditional": false,
+          "shortCondition": "Tasks verified",
+          "explanation": "Review the diff and PR checks for the exact commit."
+        },
+        {
+          "id": "implementation-to-replan",
+          "from": "implementation",
+          "to": "replan",
+          "conditional": true,
+          "shortCondition": "Approval inputs or scope changed",
+          "explanation": "Changed skipped-review approval inputs or unplanned files require a full replan."
+        },
+        {
+          "id": "checks-to-replan",
+          "from": "checks",
+          "to": "replan",
+          "conditional": true,
+          "shortCondition": "Diff review requires a replan",
+          "explanation": "Preserve the attempt and return through Ready to full Council review."
+        },
+        {
+          "id": "checks-to-checks",
+          "from": "checks",
+          "to": "checks",
+          "conditional": true,
+          "shortCondition": "Repair or resolve a hold",
+          "explanation": "Repair findings or resolve exposure holds, then verify and review the new exact commit."
+        },
+        {
+          "id": "checks-to-merge",
+          "from": "checks",
+          "to": "merge",
+          "conditional": true,
+          "shortCondition": "Reviewed, checked, and promoted",
+          "explanation": "Completion and promotion require passing evidence for the current PR commit. A skipped Plan's PR remains draft until the owner promotes it."
+        },
+        {
+          "id": "replan-to-ready",
+          "from": "replan",
+          "to": "ready",
+          "conditional": true,
+          "shortCondition": "First automatic replan",
+          "explanation": "The ticket returns to Ready. The next Planning Run must take the gate-to-council path. A second automatic replan stops Blocked."
+        },
+        {
+          "id": "gate-to-skip",
+          "from": "gate",
+          "to": "skip",
+          "conditional": true,
+          "shortCondition": "All skip requirements hold",
+          "explanation": "The Plan has no Risk flags or Blockers, no UX-CANDIDATE or UX-CANDIDATE:* label, UX acceptance document, or Design handoff, and has verifiable tasks, revision and base commit, unambiguous file paths, at most 15 files, and has not returned for a replan."
+        },
+        {
+          "id": "skip-to-approved",
+          "from": "skip",
+          "to": "approved",
+          "conditional": false,
+          "shortCondition": "Bound approval recorded",
+          "explanation": "The Gate records approval bound to the exact Plan, requirements, base commit, and policy."
+        }
+      ]
+    }
+  }
+}
