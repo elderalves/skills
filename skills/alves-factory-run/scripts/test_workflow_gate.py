@@ -436,6 +436,22 @@ class Report(unittest.TestCase):
         self.assertEqual(workflow_report.report(tickets, start + timedelta(days=1))["groups"]
                          [f"risk-based-review · {PROJECT}"]["missing"], ["ALV-2: no usage receipt for two"])
 
+    def test_reads_run_starts_finishes_and_structured_receipts(self):
+        started = wg.timestamp("2026-12-01T12:00:00Z")
+        later = lambda hours: (started + timedelta(hours=hours)).isoformat()
+        record = {"workflow": "standard", "events": {
+            "attempt:p1": {"kind": "attempt", "at": later(1), "started_at": later(0), "run": "planning",
+                           "project": PROJECT, "workflow": "standard"},
+            "finish:p1": {"kind": "finish", "attempt": "p1", "at": later(2), "finished_at": later(2),
+                          "outcome": "succeeded"},
+            "complete:head": {"kind": "complete", "at": later(3)}}}
+        usage = {"attempts": {"p1": {"workflow": "standard", **stored_receipt()}}}
+        group = workflow_report.report([{"ticket": "ALV-1", "project": PROJECT, "record": record, "usage": usage}],
+                                       started + timedelta(days=1))["groups"][f"standard · {PROJECT}"]
+        self.assertEqual((group["completed"], group["median_seconds_to_complete"]), (1, 3 * 3600))
+        self.assertEqual(group["tokens"], {"fresh": 30, "cache_write": 10, "cache_read": 60, "output": 20})
+        self.assertEqual(group["missing"], ["ALV-1: Claude run transcript is missing"])
+
 
 if __name__ == "__main__":
     unittest.main()
