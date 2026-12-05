@@ -14,9 +14,10 @@ from test_github_account import PIN_KEY, PINNED, Repo, fake, which
 
 NOW = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
 LIMITS = dict(sweep.DEFAULT_LIMITS)
-JIRA = {"match": "PCS-", "repo": "C:/r", "upstream": {"type": "jira", "site": "x.atlassian.net"},
-        "linear_project": "AgileKit"}
-NATIVE = {"match": "linear-project:Side", "repo": "C:/s", "upstream": {"type": "linear"}}
+JIRA = {"organization": "acme", "linear_project": "AgileKit", "repo": "C:/r",
+        "matches": ["PCS-"], "upstream": {"type": "jira", "site": "x.atlassian.net"}}
+NATIVE = {"organization": "acme", "linear_project": "Side", "repo": "C:/s",
+          "upstream": {"type": "linear"}}
 
 
 def comment(at, body, factory=True):
@@ -45,7 +46,9 @@ FILING = comment("2026-11-26T09:00:00Z", '## Filing upstream\n\n- **Title:** `"F
 
 
 def run(*tickets, upstream=()):
-    return sweep.decide([{"match": "PCS-", "tickets": list(tickets), "upstream": list(upstream)}], NOW, LIMITS)
+    return sweep.decide([{"linear_project": "AgileKit", "organization": "acme",
+                           "matches": ["PCS-"], "tickets": list(tickets),
+                           "upstream": list(upstream)}], NOW, LIMITS)
 
 
 class Refs(unittest.TestCase):
@@ -61,7 +64,14 @@ class Refs(unittest.TestCase):
     def test_ticket_ref_picks_the_attachment_its_entry_matches(self):
         t = {"identifier": "ALV-2", "attachment_urls": ["https://figma.com/f", "https://x.atlassian.net/browse/PCS-4"]}
         self.assertEqual(sweep.ticket_ref(t, JIRA), "PCS-4")
-        self.assertIsNone(sweep.ticket_ref(t, {**JIRA, "match": "DXPX-"}))
+        self.assertIsNone(sweep.ticket_ref(t, {**JIRA, "matches": ["DXPX-"]}))
+
+    def test_ticket_ref_sweeps_every_match_in_matches(self):
+        multi = {**JIRA, "matches": ["DXPX-", "AI-"]}
+        dxpx = {"identifier": "ALV-2", "attachment_urls": ["https://x.atlassian.net/browse/DXPX-4"]}
+        ai = {"identifier": "ALV-3", "attachment_urls": ["https://x.atlassian.net/browse/AI-9"]}
+        self.assertEqual(sweep.ticket_ref(dxpx, multi), "DXPX-4")
+        self.assertEqual(sweep.ticket_ref(ai, multi), "AI-9")
 
     def test_a_native_ticket_is_its_own_ref_unless_it_links_upstream(self):
         self.assertEqual(sweep.ticket_ref({"identifier": "ALV-9", "attachment_urls": []}, NATIVE), "ALV-9")
@@ -69,10 +79,11 @@ class Refs(unittest.TestCase):
         self.assertIsNone(sweep.ticket_ref(t, NATIVE))
 
     def test_a_github_link_matches_whatever_its_casing_and_takes_the_matchs(self):
-        entry = {"match": "github:acme/widgets#", "repo": "C:/g", "linear_project": "Widgets"}
+        entry = {"organization": "acme", "linear_project": "Widgets", "repo": "C:/g",
+                 "matches": ["github:acme/widgets#"], "upstream": {"type": "github"}}
         t = {"identifier": "ALV-3", "attachment_urls": ["https://github.com/Acme/Widgets/issues/12"]}
         self.assertEqual(sweep.ticket_ref(t, entry), "github:acme/widgets#12")
-        self.assertIsNone(sweep.ticket_ref(t, {**entry, "match": "github:acme/gadgets#"}))
+        self.assertIsNone(sweep.ticket_ref(t, {**entry, "matches": ["github:acme/gadgets#"]}))
 
     def test_an_unlinked_discovered_ticket_is_its_own_ref(self):
         t = {"identifier": "ALV-5", "attachment_urls": ["https://figma.com/f"], "labels": ["Discovered"],
@@ -97,17 +108,12 @@ class Refs(unittest.TestCase):
         t = discovered([("PCS-3", "Related work"), ("PCS-7", "PCS-7")], [FILING])
         self.assertEqual(sweep.ticket_ref(t, JIRA), "PCS-7")
 
-    def test_a_discovered_ticket_belongs_only_to_the_entry_owning_its_projects_discovered_tickets(self):
-        t = discovered([])
-        self.assertIsNone(sweep.ticket_ref(t, {**JIRA, "owns_discovered": False}))
-        self.assertEqual(sweep.ticket_ref(t, {**JIRA, "owns_discovered": True}), "ALV-7")
-
 
 class Discovered(unittest.TestCase):
     """A Discovered ticket in a non-Native entry, before a planning run linked it upstream."""
 
-    GITHUB = {"match": "github:acme/widgets#", "repo": "C:/g", "upstream": {"type": "github"},
-              "linear_project": "Widgets"}
+    GITHUB = {"organization": "acme", "linear_project": "Widgets", "repo": "C:/g",
+              "matches": ["github:acme/widgets#"], "upstream": {"type": "github"}}
 
     def sweep(self, *tickets):
         [project], notes = sweep.gather([self.GITHUB], "Alves", LIMITS, FakeLinear(tickets), fake_runner({}),
@@ -139,9 +145,11 @@ class Discovered(unittest.TestCase):
 class TeamFiling(unittest.TestCase):
     """Up Next (Team) trigger recovery and Sent to Team boomerang triage (ADR 0020)."""
 
-    FILEABLE_JIRA = {**JIRA, "upstream": {**JIRA["upstream"], "file": {"project_key": "PCS"}}}
-    FILEABLE_GH = {"match": "github:acme/widgets#", "repo": "C:/g",
-                   "upstream": {"type": "github", "file": {}}, "linear_project": "Widgets"}
+    FILEABLE_JIRA = dict(JIRA, upstream={"type": "jira", "site": "x.atlassian.net",
+                                            "file": {"project_key": "PCS"}})
+    FILEABLE_GH = {"organization": "acme", "linear_project": "Widgets", "repo": "C:/g",
+                   "matches": ["github:acme/widgets#"],
+                   "upstream": {"type": "github", "file": {}}, }
 
     def sweep_entry(self, entry, *tickets, find_by_url_map=None, jira_keys=()):
         class Linear(FakeLinear):
@@ -252,7 +260,8 @@ class DroppedTriggers(unittest.TestCase):
                 self.assertIsNone(result["start"])
 
     def test_a_trigger_that_drops_again_after_a_retrigger_is_blocked(self):
-        again = comment("2026-11-26T11:00:00Z", sweep.retrigger_comment("Ready", sweep.timedelta(minutes=40)))
+        again = comment("2026-11-26T11:00:00Z", sweep.retrigger_comment("Ready", sweep.timedelta(minutes=40))
+        )
         [action] = run(ticket("Ready", entered="2026-11-26T11:00:00Z", comments=[again]))["actions"]
         self.assertEqual((action["kind"], action["to_status"]), ("block", "Blocked"))
         self.assertIn("trigger", action["comment"])
@@ -407,22 +416,45 @@ class SharedPrefix(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         for name in ("empower", "explore"):
             (self.root / name).mkdir()
-        self.empower = {"match": "RTP-", "repo": str(self.root / "empower"), "linear_project": "Empower Widgets",
-                        "upstream": {"type": "jira", "site": "g.atlassian.net"}}
-        self.explore = {**self.empower, "repo": str(self.root / "explore"), "linear_project": "Explore Frontend"}
+        orgs = {"gridx": {"name": "GridX", "defaults": {
+            "upstream": {"type": "jira", "site": "g.atlassian.net"}}}}
+        self.config = {"organizations": orgs, "projects": [
+            {"organization": "gridx", "linear_project": "Empower Widgets",
+             "repo": str(self.root / "empower"), "matches": ["RTP-"]},
+            {"organization": "gridx", "linear_project": "Explore Frontend",
+             "repo": str(self.root / "explore"), "matches": ["RTP-"]},
+        ]}
 
-    def test_select_takes_every_entry_of_the_match(self):
-        notes = []
-        entries = sweep.select({"projects": [self.empower, self.explore, JIRA]}, ["RTP-"], notes)
+    def raw(self, name):
+        return next(e for e in self.config["projects"] if e["linear_project"] == name)
+
+    def test_select_takes_named_linear_projects(self):
+        import project as project_mod
+
+        _ = project_mod
+        notes: list[str] = []
+        entries = sweep.select(self.config, ["Empower Widgets", "Explore Frontend"], notes)
         self.assertEqual([e["linear_project"] for e in entries], ["Empower Widgets", "Explore Frontend"])
+        self.assertEqual([e["organization"] for e in entries], ["gridx", "gridx"])
         self.assertEqual(notes, [])
 
-    def test_select_skips_a_shared_entry_whose_repo_is_missing(self):
-        notes = []
-        gone = {**self.explore, "repo": str(self.root / "gone")}
-        entries = sweep.select({"projects": [self.empower, gone]}, ["RTP-"], notes)
+    def test_select_is_case_insensitive_and_rejects_unknown(self):
+        notes: list[str] = []
+        entries = sweep.select(self.config, ["empower widgets"], notes)
         self.assertEqual([e["linear_project"] for e in entries], ["Empower Widgets"])
-        self.assertIn("Explore Frontend", notes[0])
+        with self.assertRaises(sweep.ConfigError):
+            sweep.select(self.config, ["Nope"], [])
+
+    def test_select_skips_an_entry_whose_repo_is_missing(self):
+        notes: list[str] = []
+        gone = {"organization": "gridx", "linear_project": "Gone",
+                "repo": str(self.root / "gone"), "matches": ["ZZZ-"],
+                "upstream": {"type": "jira", "site": "g.atlassian.net"}}
+        config = {"organizations": self.config["organizations"],
+                  "projects": [self.raw("Empower Widgets"), gone]}
+        entries = sweep.select(config, ["Empower Widgets", "Gone"], notes)
+        self.assertEqual([e["linear_project"] for e in entries], ["Empower Widgets"])
+        self.assertIn("Gone", notes[0])
 
     def test_jira_is_searched_once_per_prefix(self):
         explore_ticket = {**ticket("Ready", ref="RTP-2"), "project": "Explore Frontend"}
@@ -433,33 +465,60 @@ class SharedPrefix(unittest.TestCase):
             "acli jira auth status": (0, "Site: g.atlassian.net"),
             "acli jira workitem search": (0, json.dumps([{"key": "RTP-5"}])),
         })
-        projects, notes = sweep.gather([self.empower, self.explore], "Alves", LIMITS, linear, runner, self.root)
+        notes: list[str] = []
+        entries = sweep.select(self.config, ["Empower Widgets", "Explore Frontend"], notes)
+        projects, notes = sweep.gather(entries, "Alves", LIMITS, linear, runner, self.root)
         self.assertEqual(linear.listed, ["Empower Widgets", "Explore Frontend"])
         self.assertEqual([len(p["upstream"]) for p in projects], [1, 0])
         self.assertEqual([[t["ref"] for t in p["tickets"]] for p in projects], [[], ["RTP-2"]])
         self.assertEqual(sum(c[:4] == ["acli", "jira", "workitem", "search"] for c in runner.calls), 1)
 
 
-class SharedLinearProject(unittest.TestCase):
-    """Two Jira prefixes filing into one Linear project; the entry with `discovery` owns its Discovered tickets."""
+class MultiPrefix(unittest.TestCase):
+    """One Project with several Match rules sweeps every one of them."""
 
-    def test_an_unlinked_discovered_ticket_is_planned_only_under_the_discovery_entry(self):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        (self.root / "metro").mkdir()
+        self.config = {"organizations": {"gridx": {"name": "GridX", "defaults": {
+            "upstream": {"type": "jira", "site": "g.atlassian.net"}}}},
+            "projects": [{"organization": "gridx", "linear_project": "Metronome",
+                          "repo": str(self.root / "metro"), "matches": ["DXPX-", "AI-"]}]}
+
+    def test_select_resolves_all_matches_and_gather_searches_each_once(self):
+        notes: list[str] = []
+        [entry] = sweep.select(self.config, ["Metronome"], notes)
+        self.assertEqual(entry["matches"], ["DXPX-", "AI-"])
+        runner = fake_runner({
+            "acli jira auth status": (0, "Site: g.atlassian.net"),
+            "acli jira workitem search": (0, json.dumps([{"key": "DXPX-1"}])),
+        })
+        [project], notes = sweep.gather([entry], "Alves", LIMITS, FakeLinear(), runner, self.root)
+        self.assertEqual(project["linear_project"], "Metronome")
+        self.assertEqual(project["matches"], ["DXPX-", "AI-"])
+        searches = [c for c in runner.calls if c[:4] == ["acli", "jira", "workitem", "search"]]
+        self.assertEqual(len(searches), 2)
+        jqls = [c[c.index("--jql") + 1] for c in searches]
+        self.assertTrue(any("project = DXPX " in j for j in jqls))
+        self.assertTrue(any("project = AI " in j for j in jqls))
+
+
+class DuplicateLinearProject(unittest.TestCase):
+    """linear_project is globally unique: two entries sharing one is a config error."""
+
+    def test_duplicate_linear_project_is_rejected_at_select(self):
         root = Path(tempfile.mkdtemp())
-        site = {"type": "jira", "site": "x.atlassian.net"}
-        dxpx = {"match": "DXPX-", "repo": str(root), "linear_project": "Metronome", "upstream": site}
-        ai = {**dxpx, "match": "AI-", "discovery": {}}
-        config = {"projects": [dxpx, ai]}
-        notes = []
-        entries = sweep.select(config, ["DXPX-"], notes) + sweep.select(config, ["AI-"], notes)
-        self.assertEqual([e["owns_discovered"] for e in entries], [False, True])
-        t = ticket("Ready", entered="2026-11-26T11:00:00Z", identifier="ALV-5")
-        del t["ref"]
-        t = {**t, "attachment_urls": [], "attachments": [], "labels": ["discovered"]}
-        runner = fake_runner({"acli jira auth status": (0, "Site: other.atlassian.net")})
-        projects, _ = sweep.gather(entries, "Alves", LIMITS, FakeLinear([t]), runner, root)
-        self.assertEqual([[t["ref"] for t in p["tickets"]] for p in projects], [[], ["ALV-5"]])
-        [action] = sweep.decide(projects, NOW, LIMITS)["actions"]
-        self.assertEqual((action["kind"], action["ticket"], action["project"]), ("retrigger", "ALV-5", "AI-"))
+        config = {"organizations": {"a": {"name": "A"}},
+                  "projects": [
+                      {"organization": "a", "linear_project": "Same",
+                       "repo": str(root), "matches": ["AAA-"],
+                       "upstream": {"type": "jira", "site": "a.example"}},
+                      {"organization": "a", "linear_project": "same",
+                       "repo": str(root), "matches": ["BBB-"],
+                       "upstream": {"type": "jira", "site": "a.example"}},
+                  ]}
+        with self.assertRaisesRegex(sweep.ConfigError, "globally unique"):
+            sweep.select(config, ["Same"], [])
 
 
 class Apply(unittest.TestCase):
@@ -502,16 +561,14 @@ class Pins(unittest.TestCase):
         [action], _ = self.pins(Repo(PINNED), {**JIRA, "github_account": "personal-user"})
         self.assertEqual((action["from_status"], action["to_status"]), ("work-user", "personal-user"))
 
-    def test_entries_sharing_a_repo_pin_it_once(self):
-        entry = {**JIRA, "github_account": "work-user"}
-        pins, _ = self.pins(Repo(), entry, {**entry, "match": "AI-", "linear_project": "Other"})
-        self.assertEqual(len(pins), 1)
-
-    def test_entries_sharing_a_repo_with_different_accounts_are_noted_not_pinned(self):
-        entry = {**JIRA, "github_account": "work-user"}
-        pins, [note] = self.pins(Repo(), entry, {**entry, "match": "AI-", "github_account": "personal-user"})
-        self.assertEqual(pins, [])
-        self.assertIn("different github_accounts", note)
+    def test_each_project_pins_its_own_repo(self):
+        first = {**JIRA, "github_account": "work-user"}
+        second = {**JIRA, "linear_project": "Other", "repo": "C:/o", "github_account": "personal-user",
+                  "matches": ["AI-"]}
+        pins, notes = sweep.gather_pins([first, second], Repo(), which)
+        self.assertEqual(len(pins), 2)
+        self.assertEqual([p["project"] for p in pins], ["AgileKit", "Other"])
+        self.assertEqual(notes, [])
 
     def test_ssh_and_the_owners_own_helper_are_noted_not_pinned(self):
         for repo, said in ((Repo(remote="git@github.com:me/repo.git"), "SSH"),
@@ -552,6 +609,11 @@ class Config(unittest.TestCase):
         path.write_text(json.dumps(data), encoding="utf-8-sig")
         return path
 
+    def org_config(self, *projects):
+        return {"organizations": {"acme": {"name": "Acme", "defaults": {
+            "upstream": {"type": "jira", "site": "x.atlassian.net"}}}},
+            "projects": list(projects)}
+
     def test_sweep_settings_override_the_defaults(self):
         _, limits = sweep.load_config(self.write({"projects": [], "sweep": {"stale_planning_hours": 1}}))
         self.assertEqual(limits["stale_planning_hours"], 1)
@@ -563,20 +625,22 @@ class Config(unittest.TestCase):
                 sweep.load_config(self.write({"projects": [], "sweep": bad}))
 
     def test_cli_names_an_unknown_project(self):
-        path = self.write({"projects": [JIRA]})
+        path = self.write(self.org_config({**JIRA, "repo": "C:/r"}))
         err = io.StringIO()
         with redirect_stdout(io.StringIO()), redirect_stderr(err):
-            code = sweep.main(["plan", "--project", "NOPE-", "--config", str(path)], linear=FakeLinear())
+            code = sweep.main(["plan", "--project", "Nope", "--config", str(path)], linear=FakeLinear())
         self.assertEqual(code, 2)
-        self.assertIn("NOPE-", err.getvalue())
+        self.assertIn("Nope", err.getvalue())
 
     def test_cli_stops_when_the_repo_is_not_on_this_machine(self):
-        path = self.write({"projects": [{**JIRA, "repo": "~/no-such-factory-checkout"}]})
+        path = self.write(self.org_config({"organization": "acme", "linear_project": "AgileKit",
+                                           "repo": "~/no-such-factory-checkout", "matches": ["PCS-"],
+                                           "upstream": {"type": "jira", "site": "x.atlassian.net"}}))
         err = io.StringIO()
         with redirect_stdout(io.StringIO()), redirect_stderr(err):
-            code = sweep.main(["plan", "--project", "PCS-", "--config", str(path)], linear=FakeLinear())
+            code = sweep.main(["plan", "--project", "AgileKit", "--config", str(path)], linear=FakeLinear())
         self.assertEqual(code, 2)
-        self.assertIn("not a directory on this machine", err.getvalue())
+        self.assertIn("no-such-factory-checkout", err.getvalue())
 
 
 if __name__ == "__main__":

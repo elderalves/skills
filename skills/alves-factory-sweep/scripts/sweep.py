@@ -1,9 +1,9 @@
 """Find the factory's stuck, dropped and finished work, and fix what a script can fix.
 
-    python sweep.py plan --project <match> [--project <match> ...] [--config FILE] [--now ISO] [--out FILE]
+    python sweep.py plan --project <linear_project> [--project <name> ...] [--config FILE] [--now ISO] [--out FILE]
     python sweep.py apply <sweep.json>
 
-`plan` reads Linear, GitHub and Jira (read-only) for the given projects.json entries and
+`plan` reads Linear, GitHub and Jira (read-only) for the given Projects and
 writes the actions it decides (to --out, default stdout):
 
     {"swept_at", "actions": [...], "start": <one action or null>, "deferred": [...], "notes": [...]}
@@ -24,9 +24,10 @@ writes the actions it decides (to --out, default stdout):
   naming another account (github_account.py --pin). T3 prepares a worktree with a plain
   `git fetch`, before any skill runs, so without the pin it fetches with gh's active account.
 
-A --project match shared by several entries (one Upstream tracker feeding several repos)
-selects them all: each entry's Factory tickets are read from its own Linear project, and
-the Upstream tracker is searched once for the prefix.
+Each --project names one Linear project (case-insensitive); the sweep covers every
+Match rule in its `matches[]`. Sibling Projects sharing one Match rule (one Upstream
+tracker feeding several repos) share one Jira search for that prefix: the first Project
+listing it keeps the results.
 
 `apply` makes the restart, retrigger, block, done and note writes on Linear, skipping any
 ticket whose status changed since `plan` read it, and writes each pin_account pin. It never
@@ -61,7 +62,6 @@ DEFAULT_LIMITS = {
     "dropped_trigger_minutes": 30,
     "triage_window_days": 14,
 }
-NATIVE = "linear-project:"
 DISCOVERED = "discovered"
 TEAM_FILE_TRIGGER = "Up Next (Team)"
 SENT_TO_TEAM = "Sent to Team"
@@ -110,37 +110,53 @@ def can_file_upstream(entry):
     return upstream.get("type") in ("jira", "github") and isinstance(upstream.get("file"), dict)
 
 
+def is_native(entry):
+    """A Native project files no upstream: upstream.type linear, no matches."""
+    upstream = entry.get("upstream") or {}
+    if upstream.get("type") == "linear":
+        return True
+    return "matches" not in entry
+
+
+def match_list(entry):
+    matches = entry.get("matches")
+    return [m for m in matches] if isinstance(matches, list) and all(isinstance(m, str) for m in matches) else []
+
+
+def project_label(entry):
+    return entry.get("linear_project") or entry.get("organization") or "? "
+
+
 def ticket_ref(ticket, entry):
     """The ticket's upstream ref when it belongs to entry, else None.
 
     A Native ticket has no upstream ref: it is its own, its Linear identifier. A Discovered
-    ticket belongs to the entry that owns its Linear project's Discovered tickets (select stamps
-    `owns_discovered`); its ref is the one of the Upstream link the factory made
+    ticket's ref is the one of the Upstream link the factory made
     (upstream.factory_link), and until there is one, its Linear identifier. A link the owner
     attached for context is never its Upstream link. In Up Next (Team), only unlinked non-Audit
     tickets (Discovered or manually created) for an entry with `upstream.file` are swept."""
     if is_audit(ticket):
         return None
-    match = entry["match"]
+    matches = match_list(entry)
+    native = is_native(entry)
     is_discovered = DISCOVERED in (label.lower() for label in ticket.get("labels", []))
     if ticket.get("state") == TEAM_FILE_TRIGGER:
-        if match.startswith(NATIVE) or not can_file_upstream(entry) or not entry.get("owns_discovered", True):
+        if native or not can_file_upstream(entry):
             return None
         if is_discovered:
             return None if discovered_ref(ticket, entry) else ticket["identifier"]
         linked = list(filter(None, map(ref_from_url, ticket["attachment_urls"])))
         return None if linked else ticket["identifier"]
-    if match.startswith(NATIVE):
+    if native:
         linked = list(filter(None, map(ref_from_url, ticket["attachment_urls"])))
         return None if linked else ticket["identifier"]
     if is_discovered:
-        if not entry.get("owns_discovered", True):
-            return None
         return discovered_ref(ticket, entry) or ticket["identifier"]
     for ref in filter(None, map(ref_from_url, ticket["attachment_urls"])):
-        # GitHub owner and repo names are case-insensitive, and a link keeps gh's casing.
-        if ref.startswith(match) or (match.startswith("github:") and ref.lower().startswith(match.lower())):
-            return match + ref[len(match):]
+        for match in matches:
+            # GitHub owner and repo names are case-insensitive, and a link keeps gh's casing.
+            if ref.startswith(match) or (match.startswith("github:") and ref.lower().startswith(match.lower())):
+                return match + ref[len(match):]
     return None
 
 
@@ -155,11 +171,10 @@ def discovered_ref(ticket, entry):
 
 
 def linear_project(entry):
-    if entry["match"].startswith(NATIVE):
-        return entry["match"][len(NATIVE):]
-    if not entry.get("linear_project"):
-        raise ConfigError(f"projects.json entry {entry['match']!r} has no linear_project")
-    return entry["linear_project"]
+    name = entry.get("linear_project")
+    if not isinstance(name, str) or not name.strip():
+        raise ConfigError(f"projects.json entry has no linear_project: {entry!r}")
+    return name
 
 
 def parse_time(value):
@@ -209,7 +224,8 @@ def actions_for_ticket(t, project, now, limits, actions, starts):
     factory = [c for c in t["comments"] if c["from_factory"]]
     last = factory[-1] if factory else None
     active = max([entered] + ([parse_time(last["created_at"])] if last else []))
-    base = {"ticket": t["identifier"], "ref": t["ref"], "project": project["match"], "from_status": state}
+    label = project.get("linear_project", project.get("match"))
+    base = {"ticket": t["identifier"], "ref": t["ref"], "project": label, "from_status": state}
 
     if state in RESTART_TO:
         limit = limits["stale_planning_hours" if state in PLANNING else "stale_implementing_hours"]
@@ -258,7 +274,8 @@ def actions_for_ticket(t, project, now, limits, actions, starts):
 def start_for_upstream(u, project, starts):
     if u["has_factory_ticket"] or u["triage"] == "not work":
         return
-    base = {"ticket": None, "ref": u["ref"], "project": project["match"], "from_status": None,
+    label = project.get("linear_project", project.get("match"))
+    base = {"ticket": None, "ref": u["ref"], "project": label, "from_status": None,
             "argument": u["ref"], "since": None}
     # Triage files the Factory ticket itself, in the repo it chooses, so a decision that filed
     # nothing is finished by triaging again; a work decision first, since it was already judged.
@@ -334,29 +351,45 @@ def load_config(path):
     return config, limits
 
 
-def select(config, matches, notes):
-    """Every entry of each match, repos resolved. A shared match skips an entry whose repo is
-    missing here, with a note; a match left with no entry is unusable config."""
+def select(config, linear_projects, notes):
+    """The resolved entry for each named Linear project (case-insensitive).
+
+    Every Match rule in a selected entry's `matches[]` is swept. An entry whose
+    repo is missing here is skipped with a note; with nothing left, that is
+    unusable config. Only the selected entries are resolved, so an unrelated
+    Project's error never breaks a live run."""
+    try:
+        project_mod.validate_runtime_envelope(config)
+    except project_mod.ProjectError as error:
+        raise ConfigError(str(error)) from error
+    if isinstance(linear_projects, str):
+        linear_projects = [linear_projects]
     entries = []
-    for match in matches:
-        found = [e for e in config["projects"] if isinstance(e, dict) and e.get("match") == match]
-        if not found:
-            raise ConfigError(f"no projects.json entry has match {match!r}")
-        names = [e.get("linear_project") for e in found]
-        if len(found) > 1 and (not all(isinstance(n, str) and n.strip() for n in names)
-                               or len({n.casefold() for n in names}) < len(names)):
-            raise ConfigError(f"entries sharing match {match!r} each need a distinct linear_project; found {names}")
-        resolved, errors = [], []
-        for entry in found:
-            try:
-                resolved.append({**project_mod.resolve_entry(entry),
-                                 "owns_discovered": project_mod.owns_discovered(config, entry)})
-            except project_mod.ProjectError as error:
-                errors.append((entry.get("linear_project") or match, str(error)))
-        if not resolved or (errors and len(found) == 1):
-            raise ConfigError("; ".join(e for _, e in errors))
-        notes.extend(f"{match} {name}: skipped: {error}" for name, error in errors)
-        entries.extend(resolved)
+    for name in linear_projects or []:
+        if not isinstance(name, str) or not name.strip():
+            raise ConfigError(f"no projects.json entry matches Linear project {name!r}")
+        matched = [(i, e) for i, e in enumerate(config["projects"])
+                   if isinstance(e, dict) and isinstance(e.get("linear_project"), str)
+                   and e["linear_project"].casefold() == name.strip().casefold()]
+        if not matched:
+            raise ConfigError(f"no projects.json entry matches Linear project {name!r}")
+        if len(matched) > 1:
+            raise ConfigError(f"{len(matched)} entries file tickets in Linear project {name!r}; "
+                              "linear_project must be globally unique")
+        _index, raw = matched[0]
+        try:
+            resolved = project_mod.resolve_entry(config, raw)
+        except project_mod.ProjectError as error:
+            raise ConfigError(f"{name}: {error}") from error
+        try:
+            project_mod.check_repo_dir(resolved)
+        except project_mod.ProjectError as error:
+            notes.append(f"{name}: skipped: {error}")
+            continue
+        entries.append(resolved)
+    if not entries:
+        detail = "; ".join(notes) if notes else "no entries selected"
+        raise ConfigError(detail)
     return entries
 
 
@@ -372,37 +405,39 @@ def find_pr(entry, ref, token, runner):
 
 
 def gh_token(entry, runner, notes):
+    label = project_label(entry)
     try:
         account = github_account.resolve(entry["repo"], entry.get("github_account"), runner)
     except github_account.AccountError as error:
-        notes.append(f"{entry['match']}: PRs not checked: {error}")
+        notes.append(f"{label}: PRs not checked: {error}")
         return None
     code, token = runner(["gh", "auth", "token", "--hostname", account["host"], "--user", account["account"]])
     if code != 0 or not token.strip():
-        notes.append(f"{entry['match']}: PRs not checked: no gh token for {account['account']}")
+        notes.append(f"{label}: PRs not checked: no gh token for {account['account']}")
         return None
     return token.strip()
 
 
-def jira_assigned(entry, window_days, runner, notes):
-    """Open tickets assigned to the owner within the window, or None when Jira cannot be read."""
+def jira_assigned(entry, prefix, window_days, runner, notes):
+    """Open tickets assigned to the owner within the window for one prefix, or None when unreadable."""
+    label = project_label(entry)
     site = entry.get("upstream", {}).get("site")
     code, out = runner(["acli", "jira", "auth", "status"])
     signed_in = SITE_LINE.search(out or "")
     if code != 0 or not signed_in or signed_in.group(1) != site:
-        notes.append(f"{entry['match']}: Jira not checked: acli is signed in to "
+        notes.append(f"{label}: Jira not checked: acli is signed in to "
                      f"{signed_in.group(1) if signed_in else 'no site'}, the project is on {site}")
         return None
-    project = entry["match"].rstrip("-")
+    project = prefix.rstrip("-")
     jql = (f"project = {project} AND assignee = currentUser() AND statusCategory != Done "
            f"AND assignee CHANGED TO currentUser() AFTER -{int(window_days)}d ORDER BY created ASC")
     code, out = runner(["acli", "jira", "workitem", "search", "--jql", jql, "--fields", "key,status", "--json", "--paginate"])
     if code != 0:
-        notes.append(f"{entry['match']}: Jira not checked: {out.strip()[:300]}")
+        notes.append(f"{label}: Jira not checked: {out.strip()[:300]}")
         return None
     # acli prints null items when only `key` is requested, so ask for status too and skip anything odd.
     items = [i for i in json.loads(out) or [] if isinstance(i, dict)]
-    return [i["key"] for i in items if str(i.get("key", "")).startswith(entry["match"])]
+    return [i["key"] for i in items if str(i.get("key", "")).startswith(prefix)]
 
 
 def triage_decision(ref, triage_root):
@@ -438,37 +473,39 @@ def gather(entries, team, limits, linear, runner=github_account.run, triage_root
                 notes.append(f"{t['identifier']}: PR not checked: {error}")
 
         upstream = []
-        if entry.get("upstream", {}).get("type") == "jira" and entry["match"] not in searched:
-            searched.add(entry["match"])
-            assigned = jira_assigned(entry, limits["triage_window_days"], runner, notes)
-            site = entry["upstream"]["site"]
-            for ref in assigned or []:
-                upstream.append({
-                    "ref": ref,
-                    "triage": triage_decision(ref, triage_root),
-                    "has_factory_ticket": any(
-                        not is_audit(issue) and (issue.get("state") or {}).get("name") != SENT_TO_TEAM
-                        for issue in linear.find_by_url(f"https://{site}/browse/{ref}")),
-                })
-        projects.append({"match": entry["match"], "tickets": tickets, "upstream": upstream})
+        if entry.get("upstream", {}).get("type") == "jira":
+            for prefix in match_list(entry):
+                if prefix in searched:
+                    continue
+                searched.add(prefix)
+                assigned = jira_assigned(entry, prefix, limits["triage_window_days"], runner, notes)
+                site = entry["upstream"]["site"]
+                for ref in assigned or []:
+                    upstream.append({
+                        "ref": ref,
+                        "triage": triage_decision(ref, triage_root),
+                        "has_factory_ticket": any(
+                            not is_audit(issue) and (issue.get("state") or {}).get("name") != SENT_TO_TEAM
+                            for issue in linear.find_by_url(f"https://{site}/browse/{ref}")),
+                    })
+        projects.append({"linear_project": name, "organization": entry.get("organization"),
+                         "matches": match_list(entry), "tickets": tickets, "upstream": upstream})
     return projects, notes
 
 
 def gather_pins(entries, runner=github_account.run, which=shutil.which):
-    """A pin_account action for each repo whose GitHub account pin is missing or stale, and
-    notes for the repos the sweep will not pin. Read-only."""
-    pins, notes, repos = [], [], {}
+    """A pin_account action for each repo whose GitHub account pin is missing or stale.
+
+    Read-only. Each Project owns its repo 1:1 (a duplicate repo is a config error),
+    so there is no cross-entry conflict to reconcile: one repo, one pin.
+    """
+    pins, notes = [], []
     for entry in entries:
-        repos.setdefault(entry["repo"], []).append(entry)
-    for repo, group in repos.items():
-        label = " ".join(dict.fromkeys(e.get("linear_project") or e["match"] for e in group))
-        named = sorted({e["github_account"] for e in group if e.get("github_account")})
-        if len(named) > 1:
-            notes.append(f"{label}: account not pinned: its entries name different github_accounts: {', '.join(named)}")
-            continue
+        repo = entry["repo"]
+        label = project_label(entry)
         try:
-            if named:
-                account = named[0]
+            if entry.get("github_account"):
+                account = entry["github_account"]
             else:
                 account = github_account.resolve(repo, None, runner)["account"]
                 notes.append(f"{label}: no github_account in projects.json; detected {account}, pin it there")
@@ -482,7 +519,7 @@ def gather_pins(entries, runner=github_account.run, which=shutil.which):
             notes.append(f"{label}: has a local credential helper the factory did not write; left alone")
         elif status["state"] in ("missing", "stale"):
             was = f"pinned to {status['pinned']}" if status["pinned"] else "not pinned"
-            pins.append({"kind": "pin_account", "ticket": None, "ref": None, "project": group[0]["match"],
+            pins.append({"kind": "pin_account", "ticket": None, "ref": None, "project": label,
                          "repo": repo, "account": account, "from_status": status["pinned"], "to_status": account,
                          "reason": f"{was}, so T3's worktree fetch would use gh's active account"})
     return pins, notes
@@ -523,8 +560,8 @@ def main(argv=None, linear=None, runner=github_account.run, triage_root=TRIAGE_R
     parser = argparse.ArgumentParser(description="Sweep the factory's stuck, dropped and finished work.")
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("plan")
-    p.add_argument("--project", action="append", required=True, dest="matches",
-                   help="a projects.json entry's exact match value; repeat for several")
+    p.add_argument("--project", action="append", required=True, dest="projects",
+                   help="a Linear project to sweep; repeat for several")
     p.add_argument("--config", default=str(CONFIG))
     p.add_argument("--now", help="ISO time to sweep as of (default: now)")
     p.add_argument("--out", type=Path)
@@ -538,8 +575,8 @@ def main(argv=None, linear=None, runner=github_account.run, triage_root=TRIAGE_R
             result = apply(json.loads(read_text(args.plan_file)), linear, runner, which)
         else:
             config, limits = load_config(args.config)
-            select_notes = []
-            entries = select(config, args.matches, select_notes)
+            select_notes: list[str] = []
+            entries = select(config, args.projects, select_notes)
             now = parse_time(args.now) if args.now else datetime.now(timezone.utc)
             projects, notes = gather(entries, config.get("linear_team", "Alves"), limits, linear, runner, triage_root)
             pins, pin_notes = gather_pins(entries, runner, which)
