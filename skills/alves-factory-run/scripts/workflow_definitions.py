@@ -33,21 +33,22 @@ def definition(workflow):
                      "A Plan returned for replanning must receive full Council review."]),
         stage("plan", "Planning", "Publish a verifiable Plan",
               "The Planner investigates the ticket and publishes its Plan, tasks, Risk flags, and Blockers.",
-              rules=["Unresolved questions or Blockers escalate to Needs Human."]),
+              rules=["Unresolved questions, Blockers, or unaccepted escalate-tier Risk flags escalate to Needs Human."]),
         stage("gate", "Workflow decision", "Choose a review route" if skipping else "Every Plan gets Council review",
               "Every skip requirement must hold; any failure or a replan requires full Council review."
               if skipping else "The standard Workflow sends every Plan to full Council review."),
         stage("council", "Council review", "Review, revise, or escalate",
               "The Council reviews the Plan against the effective Gate policy.",
-              rules=["Required revisions receive another Council round.",
-                     "Unresolved owner questions escalate to Needs Human.",
-                     "Only an approved Plan proceeds to implementation."]),
+              rules=["Required revisions receive another Council round unless the Gate chooses a Closing Revise.",
+                     "A Closing Revise publishes the final revision and checks declared flags without another Council round.",
+                     "Unresolved owner questions or escalate-tier Risk flags escalate to Needs Human.",
+                     "At the revision cap, Blockers, escalate-tier flags, a strict Plan, or a seat below weak_below escalate."]),
     ]
     if skipping:
         stages.append(stage("skip", "Council review skipped", "Eligible Plan proceeds to Plan Approved",
                             "Every skip requirement must hold.", tone="positive", rules=[
                                 "No Risk flags or Blockers.",
-                                "No approved UX acceptance contract or Design handoff.",
+                                "No UX-CANDIDATE or UX-CANDIDATE:* label, UX acceptance document, or Design handoff.",
                                 "Verifiable tasks, Plan revision, and base commit, with unambiguous repository file paths.",
                                 f"At most {LARGE_CHANGE} files.",
                                 "A Plan returned for replanning must receive full Council review.",
@@ -85,16 +86,21 @@ def definition(workflow):
         transition("ready", "plan", "Begin Planning", "Start or resume Planning for the configured Project."),
         transition("plan", "gate", "Plan published", "Evaluate the published Plan under the effective Workflow."),
         transition("plan", "escalation", "Owner input needed",
-                   "Unresolved questions or Blockers pause Planning in Needs Human.", conditional=True),
+                   "Unresolved questions, Blockers, or unaccepted escalate-tier Risk flags pause Planning in Needs Human.",
+                   conditional=True),
         transition("gate", "council", "Skip requirements fail or after a replan" if skipping else "Full review required",
                    "Full Council review runs whenever any skip requirement fails or after a replan."
                    if skipping else "Every standard Plan receives full Council review.", conditional=skipping),
-        transition("council", "approved", "Council approves", "The Plan meets the effective Council Gate policy.",
+        transition("council", "approved", "Council approves or Closing Revise completes",
+                   "The Gate approves implementation, or the Closing Revise publishes its final Plan and passes the "
+                   "declared-flag check without another Council round.",
                    conditional=True),
         transition("council", "council", "Revision required",
                    "Revise the Plan and run the next Council round under the effective policy.", conditional=True),
         transition("council", "escalation", "Owner input needed",
-                   "Unresolved Council questions pause Planning in Needs Human.", conditional=True),
+                   "Unresolved owner questions or escalate-tier Risk flags pause Planning in Needs Human. "
+                   "At the revision cap, Blockers, escalate-tier flags, a strict Plan, or a seat below weak_below escalate.",
+                   conditional=True),
         transition("escalation", "ready", "Escalation resolved",
                    "Record the owner's answer and return the ticket to Ready to resume Planning.", conditional=True),
         transition("approved", "implementation", "Claim approved Plan",
@@ -113,14 +119,15 @@ def definition(workflow):
                    + ("A skipped Plan's PR remains draft until the owner promotes it."
                       if skipping else "Promotion follows the Project's effective pr_ready setting."), conditional=True),
         transition("replan", "ready", "First automatic replan",
-                   "The ticket returns to Ready. The next Planning Run must take the gate-to-council path, "
-                   "even if the Plan otherwise qualifies to skip. A second automatic replan stops Blocked.",
+                   "The ticket returns to Ready. The next Planning Run must take the gate-to-council path. "
+                   "A second automatic replan stops Blocked.",
                    conditional=True),
     ]
     if skipping:
         transitions.extend([
             transition("gate", "skip", "All skip requirements hold",
-                       "The Plan has no Risk flags or Blockers, no approved UX or Design work, verifiable tasks, "
+                       "The Plan has no Risk flags or Blockers, no UX-CANDIDATE or UX-CANDIDATE:* label, "
+                       "UX acceptance document, or Design handoff, and has verifiable tasks, "
                        f"revision and base commit, unambiguous file paths, at most {LARGE_CHANGE} files, "
                        "and has not returned for a replan.", conditional=True),
             transition("skip", "approved", "Bound approval recorded",

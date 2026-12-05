@@ -230,7 +230,7 @@ class WorkflowGate(unittest.TestCase):
         definitions = json.loads(Path(__file__).with_name("workflow-definitions.json").read_text(encoding="utf-8"))
         skip = next(stage for stage in definitions["workflows"]["risk-based-review"]["stages"] if stage["id"] == "skip")
         self.assertIn("No Risk flags or Blockers.", skip["rules"])
-        self.assertIn("No approved UX acceptance contract or Design handoff.", skip["rules"])
+        self.assertIn("No UX-CANDIDATE or UX-CANDIDATE:* label, UX acceptance document, or Design handoff.", skip["rules"])
         self.assertIn("Verifiable tasks, Plan revision, and base commit, with unambiguous repository file paths.",
                       skip["rules"])
         cases = [
@@ -247,6 +247,19 @@ class WorkflowGate(unittest.TestCase):
             with self.subTest(prerequisite=name):
                 self.assertEqual(self.decide(*options, tracker=f"parity-{name}")["decision"], "full-review")
 
+    def test_published_ux_protection_matches_tracker_labels_and_documents(self):
+        for index, (labels, documents) in enumerate([
+            (["UX-CANDIDATE"], []), (["ux-candidate:wrapping"], []),
+            ([], ["UX acceptance"]), ([], ["Design handoff - approved"]),
+        ]):
+            issue = {"identifier": "ALV-1", "project": {"name": PROJECT},
+                     "labels": {"nodes": [{"name": name} for name in labels]},
+                     "documents": {"nodes": [{"title": title} for title in documents]}}
+            with (self.subTest(labels=labels, documents=documents),
+                  patch.object(wg.DryTracker, "work_issue", return_value=issue)):
+                self.assertEqual(self.decide(tracker=f"protected-{index}")["decision"], "full-review")
+        self.assertEqual(self.decide(tracker="unprotected")["decision"], "review-skipped")
+
     def test_published_replan_returns_to_ready_and_forces_council(self):
         definitions = json.loads(Path(__file__).with_name("workflow-definitions.json").read_text(encoding="utf-8"))
         risk = definitions["workflows"]["risk-based-review"]
@@ -259,6 +272,7 @@ class WorkflowGate(unittest.TestCase):
         self.assertEqual(statuses, [{"ticket": "ALV-1", "status": "Ready"}])
         self.assertEqual(self.decide(attempt="p2")["decision"], "full-review")
         routes = {(edge["from"], edge["to"]): edge for edge in risk["transitions"]}
+        self.assertIn(("skip", "approved"), routes)
         for edge in (("implementation", "replan"), ("checks", "replan"), ("replan", "ready"),
                      ("ready", "plan"), ("plan", "gate"), ("gate", "council")):
             self.assertIn(edge, routes)

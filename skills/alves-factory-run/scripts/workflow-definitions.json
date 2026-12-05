@@ -25,7 +25,7 @@
           "tone": "default",
           "description": "The Planner investigates the ticket and publishes its Plan, tasks, Risk flags, and Blockers.",
           "rules": [
-            "Unresolved questions or Blockers escalate to Needs Human."
+            "Unresolved questions, Blockers, or unaccepted escalate-tier Risk flags escalate to Needs Human."
           ]
         },
         {
@@ -43,9 +43,10 @@
           "tone": "default",
           "description": "The Council reviews the Plan against the effective Gate policy.",
           "rules": [
-            "Required revisions receive another Council round.",
-            "Unresolved owner questions escalate to Needs Human.",
-            "Only an approved Plan proceeds to implementation."
+            "Required revisions receive another Council round unless the Gate chooses a Closing Revise.",
+            "A Closing Revise publishes the final revision and checks declared flags without another Council round.",
+            "Unresolved owner questions or escalate-tier Risk flags escalate to Needs Human.",
+            "At the revision cap, Blockers, escalate-tier flags, a strict Plan, or a seat below weak_below escalate."
           ]
         },
         {
@@ -131,7 +132,7 @@
           "to": "escalation",
           "conditional": true,
           "shortCondition": "Owner input needed",
-          "explanation": "Unresolved questions or Blockers pause Planning in Needs Human."
+          "explanation": "Unresolved questions, Blockers, or unaccepted escalate-tier Risk flags pause Planning in Needs Human."
         },
         {
           "id": "gate-to-council",
@@ -146,8 +147,8 @@
           "from": "council",
           "to": "approved",
           "conditional": true,
-          "shortCondition": "Council approves",
-          "explanation": "The Plan meets the effective Council Gate policy."
+          "shortCondition": "Council approves or Closing Revise completes",
+          "explanation": "The Gate approves implementation, or the Closing Revise publishes its final Plan and passes the declared-flag check without another Council round."
         },
         {
           "id": "council-to-council",
@@ -163,7 +164,7 @@
           "to": "escalation",
           "conditional": true,
           "shortCondition": "Owner input needed",
-          "explanation": "Unresolved Council questions pause Planning in Needs Human."
+          "explanation": "Unresolved owner questions or escalate-tier Risk flags pause Planning in Needs Human. At the revision cap, Blockers, escalate-tier flags, a strict Plan, or a seat below weak_below escalate."
         },
         {
           "id": "escalation-to-ready",
@@ -227,7 +228,7 @@
           "to": "ready",
           "conditional": true,
           "shortCondition": "First automatic replan",
-          "explanation": "The ticket returns to Ready. The next Planning Run must take the gate-to-council path, even if the Plan otherwise qualifies to skip. A second automatic replan stops Blocked."
+          "explanation": "The ticket returns to Ready. The next Planning Run must take the gate-to-council path. A second automatic replan stops Blocked."
         }
       ]
     },
@@ -255,7 +256,7 @@
           "tone": "default",
           "description": "The Planner investigates the ticket and publishes its Plan, tasks, Risk flags, and Blockers.",
           "rules": [
-            "Unresolved questions or Blockers escalate to Needs Human."
+            "Unresolved questions, Blockers, or unaccepted escalate-tier Risk flags escalate to Needs Human."
           ]
         },
         {
@@ -273,9 +274,10 @@
           "tone": "default",
           "description": "The Council reviews the Plan against the effective Gate policy.",
           "rules": [
-            "Required revisions receive another Council round.",
-            "Unresolved owner questions escalate to Needs Human.",
-            "Only an approved Plan proceeds to implementation."
+            "Required revisions receive another Council round unless the Gate chooses a Closing Revise.",
+            "A Closing Revise publishes the final revision and checks declared flags without another Council round.",
+            "Unresolved owner questions or escalate-tier Risk flags escalate to Needs Human.",
+            "At the revision cap, Blockers, escalate-tier flags, a strict Plan, or a seat below weak_below escalate."
           ]
         },
         {
@@ -286,7 +288,7 @@
           "description": "Every skip requirement must hold.",
           "rules": [
             "No Risk flags or Blockers.",
-            "No approved UX acceptance contract or Design handoff.",
+            "No UX-CANDIDATE or UX-CANDIDATE:* label, UX acceptance document, or Design handoff.",
             "Verifiable tasks, Plan revision, and base commit, with unambiguous repository file paths.",
             "At most 15 files.",
             "A Plan returned for replanning must receive full Council review.",
@@ -381,7 +383,7 @@
           "to": "escalation",
           "conditional": true,
           "shortCondition": "Owner input needed",
-          "explanation": "Unresolved questions or Blockers pause Planning in Needs Human."
+          "explanation": "Unresolved questions, Blockers, or unaccepted escalate-tier Risk flags pause Planning in Needs Human."
         },
         {
           "id": "gate-to-council",
@@ -396,8 +398,8 @@
           "from": "council",
           "to": "approved",
           "conditional": true,
-          "shortCondition": "Council approves",
-          "explanation": "The Plan meets the effective Council Gate policy."
+          "shortCondition": "Council approves or Closing Revise completes",
+          "explanation": "The Gate approves implementation, or the Closing Revise publishes its final Plan and passes the declared-flag check without another Council round."
         },
         {
           "id": "council-to-council",
@@ -413,7 +415,7 @@
           "to": "escalation",
           "conditional": true,
           "shortCondition": "Owner input needed",
-          "explanation": "Unresolved Council questions pause Planning in Needs Human."
+          "explanation": "Unresolved owner questions or escalate-tier Risk flags pause Planning in Needs Human. At the revision cap, Blockers, escalate-tier flags, a strict Plan, or a seat below weak_below escalate."
         },
         {
           "id": "escalation-to-ready",
@@ -477,7 +479,7 @@
           "to": "ready",
           "conditional": true,
           "shortCondition": "First automatic replan",
-          "explanation": "The ticket returns to Ready. The next Planning Run must take the gate-to-council path, even if the Plan otherwise qualifies to skip. A second automatic replan stops Blocked."
+          "explanation": "The ticket returns to Ready. The next Planning Run must take the gate-to-council path. A second automatic replan stops Blocked."
         },
         {
           "id": "gate-to-skip",
@@ -485,7 +487,7 @@
           "to": "skip",
           "conditional": true,
           "shortCondition": "All skip requirements hold",
-          "explanation": "The Plan has no Risk flags or Blockers, no approved UX or Design work, verifiable tasks, revision and base commit, unambiguous file paths, at most 15 files, and has not returned for a replan."
+          "explanation": "The Plan has no Risk flags or Blockers, no UX-CANDIDATE or UX-CANDIDATE:* label, UX acceptance document, or Design handoff, and has verifiable tasks, revision and base commit, unambiguous file paths, at most 15 files, and has not returned for a replan."
         },
         {
           "id": "skip-to-approved",
