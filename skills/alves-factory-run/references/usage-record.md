@@ -132,7 +132,7 @@ Stage labels are lower-case and scoped to an attempt. The reader groups them int
   - `complete`: finished, the receipt has `expected`, no gaps, and every expected stage has at least one measured turn. A verified zero is complete.
   - `partial`: finished, with some exact measurement and at least one gap (or a legacy receipt with turns).
   - `missing`: finished, with no exact measurement.
-  - `in-progress`: no finish, the ticket's current Linear state is the Run kind's active state (Planning for planning, In Progress for implementation), the Run is the ticket's latest start, and it started less than 6 hours ago.
+  - `in-progress`: no finish, the ticket's current Linear state is one of the Run kind's active states (Planning or Plan Review for planning, In Progress for implementation), the Run is the ticket's latest start, and it started less than 6 hours ago.
   - `finish-unconfirmed`: no finish and no evidence it is still active. Its exact measurements still count.
 - **Stage reach in Run detail.** A stage with turns shows its counts. A stage in `expected` or in `gaps` without turns shows its gap. When a receipt is legacy or absent, the reader cannot establish which stages ran and shows them as **Unknown**.
 - **Coverage claim.** Count coverage only over Runs inside a qualified Workflow's covered window. The response names the projects, Workflows and dates the counts represent, and lists what was left out and why (`unqualified`, `before-cutoff`, `suspended`). A receipt whose attempt has no start event suspends coverage for that ticket's project and Workflow on that day.
