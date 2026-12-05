@@ -1,19 +1,22 @@
 """Run one Discovery pass's deterministic steps: what to look at, how much room, who scores,
 and which scored candidates become Discovered tickets.
 
-    python discovery.py prepare --linear-project <name> --discoverer-model <model> --date YYYY-MM-DD --out <dir> [--config FILE]
+    python discovery.py prepare --linear-project <name> --discoverer-model <model> --date YYYY-MM-DD --out <dir> [--config FILE] [--force-discovery]
     python discovery.py check <work-dir>
     python discovery.py score <work-dir>
     python discovery.py file <work-dir> [--dry-run]
 
-`prepare` finds the projects.json entry of the Linear project (project.py --linear-project),
-which must carry a `discovery` object, and layers the entry's `discovery.policy` file over the
-bundled assets/default-policy.json. It reads every Factory ticket of the project (any status)
+`prepare` finds the projects.json entry of the Linear project (project.py --linear-project
+with its Organization defaults merged), which must carry a `discovery` object unless
+--force-discovery opts it in from Organization defaults, and layers the resolved
+`discovery.policy` array (Organization defaults then Project) over the bundled
+assets/default-policy.json. It reads every Factory ticket of the project (any status)
 into <dir>/tickets.json and writes <dir>/prepare.json, which it also prints. Each pass starts
 clean: before writing, it deletes the previous pass's candidates.json, scores/, scored.json,
 selected.json, filed.json and record/ from <dir>, and nothing else.
 
-    {"match", "linear_project", "team", "repo", "base_branch", "github_account", "lens", "room", "open_backlog",
+    {"organization", "organization_name", "linear_project", "team", "repo", "base_branch", "github_account",
+     "matches", "lens", "room", "open_backlog",
      "max_candidates", "since", "scorer", "policy", "upstream_type", "native"}
 
 - lens: lenses[date.toordinal() % len(lenses)]; `discovery.lenses` replaces the policy's list.
@@ -22,12 +25,13 @@ selected.json, filed.json and record/ from <dir>, and nothing else.
 - since: the date at the current local clock time, less 24 hours (ISO 8601 with offset).
 - scorer: the seat that scores every candidate: `discovery.scorer.target`, else the entry's
   resolved Council testing-risk seat. It is never the Discovery agent's own model.
-- native: the match starts with `linear-project:`. upstream_type is the entry's
-  `upstream.type`, or null when it has none.
+- native: true for a Native project (upstream.type linear, no matches). upstream_type is the
+  entry's `upstream.type`, or null when it has none.
 
 An entry with an Upstream tracker (jira, github) needs an `upstream.file` object, which may be
 `{}`: it is the owner's opt-in to filing approved Discovered tickets there. Jira's
-`project_key` is optional (upstream.py defaults it to the match without its trailing `-`).
+`project_key` defaults to matches[0] without its trailing `-`, and is explicitly required
+with two or more matches.
 
 The agent then writes <work-dir>/candidates.json and the scorer each scores/<id>.json, in the
 shapes of references/candidate-schema.md.
@@ -80,7 +84,6 @@ BANDS = ("high", "medium", "low")
 EFFORTS = ("S", "M", "L")
 PRIORITY = {"High": 2, "Medium": 3, "Low": 4}
 DEFAULT_CAPS = {"max_new": 3, "max_open": 10}
-NATIVE = project_mod.NATIVE
 DISCOVERED = "discovered"
 QUICK_WIN = "quick-win"
 BACKLOG = "Backlog"
@@ -93,6 +96,18 @@ PASS_DIRS = ("scores", "record")
 
 class DiscoveryError(Exception):
     pass
+
+
+def is_native(entry):
+    """A Native project files no upstream: upstream.type linear, no matches."""
+    upstream = entry.get("upstream") or {}
+    if upstream.get("type") == "linear":
+        return True
+    return "matches" not in entry
+
+
+def entry_label(entry):
+    return entry.get("linear_project") or entry.get("organization") or "?"
 
 
 # Policy and settings
@@ -146,13 +161,17 @@ def load_policy(paths):
 
 
 def entry_policy_paths(entry):
-    """The entry's `discovery.policy` layer(s), as paths."""
-    value = (entry.get("discovery") or {}).get("policy") if isinstance(entry.get("discovery"), dict) else None
+    """The resolved `discovery.policy` array (org defaults + project), as paths.
+
+    `project.resolve_entry` already orders and `~`-expands the array, so prepare
+    just turns it into Paths for `load_policy`."""
+    block = entry.get("discovery") if isinstance(entry.get("discovery"), dict) else {}
+    value = block.get("policy") if isinstance(block, dict) else None
     if value is None:
         return []
     values = value if isinstance(value, list) else [value]
     if any(not isinstance(v, str) or not v.strip() for v in values):
-        raise DiscoveryError(f"{entry['match']!r}: discovery.policy must name a policy file")
+        raise DiscoveryError(f"{entry_label(entry)!r}: discovery.policy must name a policy file")
     return [Path(v).expanduser() for v in values]
 
 
@@ -166,33 +185,33 @@ def check_target(target, source):
 
 def settings(entry, policy):
     """The pass's Lenses, caps and explicit scorer target (None: the Council's testing-risk seat)."""
-    match = entry.get("match")
+    label = entry_label(entry)
     found = entry.get("discovery")
     if not isinstance(found, dict):
-        raise DiscoveryError(f"{match!r} has no discovery object, so it does not run Discovery")
+        raise DiscoveryError(f"{label!r} has no discovery object, so it does not run Discovery")
     upstream = entry.get("upstream") or {}
     kind = upstream.get("type")
     if kind in FILED_UPSTREAM:
         filing = upstream.get("file")
         if not isinstance(filing, dict):
-            raise DiscoveryError(f"{match!r} has a {kind} Upstream tracker but no upstream.file object (it may "
+            raise DiscoveryError(f"{label!r} has a {kind} Upstream tracker but no upstream.file object (it may "
                                  "be {}), the owner's opt-in to filing approved Discovered tickets there")
-        # project_key is optional: upstream.py defaults it to the match without its trailing -.
+        # project_key is optional: upstream.py defaults it to matches[0] without its trailing -.
         if kind == "jira" and "project_key" in filing and not is_text(filing["project_key"]):
-            raise DiscoveryError(f"{match!r}: upstream.file.project_key must be a Jira project key")
+            raise DiscoveryError(f"{label!r}: upstream.file.project_key must be a Jira project key")
     lenses = found.get("lenses", policy["lenses"])
-    check_lenses(lenses, f"{match}: discovery.lenses")
+    check_lenses(lenses, f"{label}: discovery.lenses")
     caps = {}
     for name, default in DEFAULT_CAPS.items():
         caps[name] = found.get(name, default)
         if not is_count(caps[name]):
-            raise DiscoveryError(f"{match!r}: discovery.{name} must be a non-negative integer")
+            raise DiscoveryError(f"{label!r}: discovery.{name} must be a non-negative integer")
     target = None
     if "scorer" in found:
         scorer = found["scorer"]
         if not isinstance(scorer, dict) or scorer.keys() != {"target"}:
-            raise DiscoveryError(f"{match!r}: discovery.scorer needs exactly a target")
-        check_target(scorer["target"], f"{match}: discovery.scorer.target")
+            raise DiscoveryError(f"{label!r}: discovery.scorer needs exactly a target")
+        check_target(scorer["target"], f"{label}: discovery.scorer.target")
         target = scorer["target"]
     return {"lenses": list(lenses), **caps, "scorer_target": target}
 
@@ -210,13 +229,11 @@ def scorer_seat(config, entry, discoverer_model):
     found = entry.get("discovery") if isinstance(entry.get("discovery"), dict) else {}
     scorer = found.get("scorer")
     if isinstance(scorer, dict) and scorer.get("target") is not None:
-        check_target(scorer["target"], f"{entry['match']}: discovery.scorer.target")
+        check_target(scorer["target"], f"{entry_label(entry)}: discovery.scorer.target")
         target, source = scorer["target"], "discovery.scorer"
     else:
-        native = entry["match"].startswith(NATIVE)
         try:
-            seats = council.resolve(config, entry["match"],
-                                    linear_project=None if native else entry.get("linear_project"))
+            seats = council.resolve(config, linear_project(entry))
         except council.ConfigError as error:
             raise DiscoveryError(str(error)) from error
         target, source = seats["testing-risk"]["target"], "the Council's testing-risk seat"
@@ -227,11 +244,9 @@ def scorer_seat(config, entry, discoverer_model):
 
 
 def linear_project(entry):
-    if entry["match"].startswith(NATIVE):
-        return entry["match"][len(NATIVE):]
     name = entry.get("linear_project")
     if not isinstance(name, str) or not name.strip():
-        raise DiscoveryError(f"{entry['match']!r} has no linear_project")
+        raise DiscoveryError(f"{entry_label(entry)!r} has no linear_project")
     return name
 
 
@@ -247,9 +262,20 @@ def open_backlog(tickets):
                and any(l.casefold() == DISCOVERED for l in t.get("labels") or []))
 
 
-def prepare(config, name, discoverer_model, day, linear, clock):
+def prepare(config, name, discoverer_model, day, linear, clock, force_discovery=False):
     """Return (prepare, tickets) for the Linear project `name`."""
-    entry = project_mod.find(config, linear_project=name)
+    matched = [candidate for candidate in project_mod.entries(config)
+               if isinstance(candidate.get("linear_project"), str)
+               and candidate["linear_project"].casefold() == name.casefold()]
+    if not matched:
+        raise DiscoveryError(f"no projects.json entry matches Linear project {name!r}")
+    if len(matched) > 1:
+        raise DiscoveryError(f"{len(matched)} entries file tickets in Linear project {name!r}; "
+                             "linear_project must be globally unique")
+    try:
+        entry = project_mod.resolve_entry(config, matched[0], force_discovery=force_discovery)
+    except project_mod.ProjectError as error:
+        raise DiscoveryError(str(error)) from error
     policy = load_policy(entry_policy_paths(entry))
     found = settings(entry, policy)
     scorer = scorer_seat(config, entry, discoverer_model)
@@ -260,12 +286,14 @@ def prepare(config, name, discoverer_model, day, linear, clock):
     tickets = linear.list_all(team, project)
     backlog = open_backlog(tickets)
     return {
-        "match": entry["match"],
+        "organization": entry.get("organization"),
+        "organization_name": entry.get("organization_name"),
         "linear_project": project,
         "team": team,
         "repo": entry["repo"],
         "base_branch": entry.get("base_branch"),
         "github_account": entry.get("github_account"),
+        "matches": list(entry.get("matches", [])),
         "lens": lens_for(day, found["lenses"]),
         "room": room(found["max_new"], found["max_open"], backlog),
         "open_backlog": backlog,
@@ -274,7 +302,7 @@ def prepare(config, name, discoverer_model, day, linear, clock):
         "scorer": scorer,
         "policy": policy,
         "upstream_type": (entry.get("upstream") or {}).get("type"),
-        "native": entry["match"].startswith(NATIVE),
+        "native": is_native(entry),
     }, tickets
 
 
@@ -576,6 +604,8 @@ def main(argv=None, linear=None, clock=local_now):
     p.add_argument("--date", required=True, help="today, as YYYY-MM-DD")
     p.add_argument("--out", required=True, type=Path, help="the pass's work dir")
     p.add_argument("--config", default=str(factory_home() / "projects.json"))
+    p.add_argument("--force-discovery", action="store_true",
+                   help="opt into discovery from Organization defaults when the Project omits discovery")
     sub.add_parser("check", help="check candidates.json and scores/<id>.json").add_argument("work_dir", type=Path)
     sub.add_parser("score", help="rank the scored candidates into scored.json and selected.json").add_argument("work_dir", type=Path)
     p = sub.add_parser("file", help="file selected.json as Discovered tickets in Backlog")
@@ -604,7 +634,8 @@ def main(argv=None, linear=None, clock=local_now):
                 raise DiscoveryError(f"--date must be YYYY-MM-DD: {error}") from error
             config = project_mod.read_config(args.config)
             result, tickets = prepare(config, args.linear_project, args.discoverer_model, day,
-                                      linear or linear_mod.Linear(), clock)
+                                      linear or linear_mod.Linear(), clock,
+                                      force_discovery=args.force_discovery)
             clear_pass(args.out)
             write_json(args.out / "tickets.json", tickets)
             write_json(args.out / "prepare.json", result)

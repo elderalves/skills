@@ -47,7 +47,7 @@ class CandidateBehavior(unittest.TestCase):
         self.root = Path(self.temp.name) / "run"
         self.record = fixture(self.root, count=5)
         self.linear = FakeLinear()
-        self.entry = {"match": "linear-project:Demo"}
+        self.entry = {"organization": "elderalves", "linear_project": "Demo"}
         factory_ux.begin(self.root, self.entry, "Alves", self.linear)
         self.work = Path(self.temp.name) / "request"
         scorer = {"providerInstanceId": "reviewer", "model": "independent"}

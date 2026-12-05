@@ -19,7 +19,7 @@ LENSES = ["architecture", "testing", "performance", "ux-accessibility", "securit
 
 
 def native(repo, **discovery_settings):
-    return {"match": "linear-project:Side", "repo": repo, "base_branch": "main",
+    return {"organization": "acme", "linear_project": "Side", "repo": repo, "base_branch": "main",
             "upstream": {"type": "linear"}, "discovery": discovery_settings}
 
 
@@ -27,8 +27,16 @@ def jira(repo, upstream_file=None, **discovery_settings):
     upstream = {"type": "jira", "site": "x.atlassian.net"}
     if upstream_file is not None:
         upstream["file"] = upstream_file
-    return {"match": "RTP-", "repo": repo, "base_branch": "main", "linear_project": "Explore",
-            "upstream": upstream, "discovery": discovery_settings}
+    return {"organization": "acme", "linear_project": "Explore", "repo": repo, "base_branch": "main",
+            "matches": ["RTP-"], "upstream": upstream, "discovery": discovery_settings}
+
+
+def org_config(entry, **fields):
+    base = {"linear_team": "Alves",
+            "organizations": {"acme": {"name": "Acme"}},
+            "projects": [entry]}
+    base.update(fields)
+    return base
 
 
 def ticket(identifier, state, labels=()):
@@ -65,25 +73,34 @@ class Settings(unittest.TestCase):
     def setUp(self):
         self.policy = discovery.load_policy([])
 
+    def resolved(self, entry):
+        import project as project_mod
+
+        config = org_config(entry)
+        return project_mod.resolve_entry(config, entry)
+
     def test_settings_refuses_jira_without_upstream_file(self):
         with self.assertRaisesRegex(discovery.DiscoveryError, "upstream.file"):
-            discovery.settings(jira("C:/r"), self.policy)
-        github = {"match": "github:acme/w#", "repo": "C:/w", "upstream": {"type": "github"}, "discovery": {}}
+            discovery.settings(self.resolved(jira("C:/r")), self.policy)
+        github = {"organization": "acme", "linear_project": "W", "repo": "C:/w",
+                  "matches": ["github:acme/w#"],
+                  "upstream": {"type": "github"}, "discovery": {}}
         with self.assertRaisesRegex(discovery.DiscoveryError, "upstream.file"):
-            discovery.settings(github, self.policy)
+            discovery.settings(self.resolved(github), self.policy)
         with self.assertRaisesRegex(discovery.DiscoveryError, "upstream.file"):
-            discovery.settings(jira("C:/r", "yes"), self.policy)
-        self.assertEqual(discovery.settings(jira("C:/r", {"project_key": "RTP"}), self.policy)["max_new"], 3)
+            discovery.settings(self.resolved(jira("C:/r", "yes")), self.policy)
+        self.assertEqual(discovery.settings(self.resolved(jira("C:/r", {"project_key": "RTP"})), self.policy)["max_new"], 3)
 
     def test_settings_takes_an_empty_upstream_file_as_the_opt_in(self):
-        # project_key defaults to the match without its trailing -, as upstream.py does.
-        self.assertEqual(discovery.settings(jira("C:/r", {}), self.policy)["max_new"], 3)
-        self.assertEqual(discovery.settings(jira("C:/r", {"issue_type": "Task"}), self.policy)["max_new"], 3)
-        github = {"match": "github:acme/w#", "repo": "C:/w", "upstream": {"type": "github", "file": {}},
-                  "discovery": {}}
-        self.assertEqual(discovery.settings(github, self.policy)["max_new"], 3)
+        # project_key defaults to matches[0] without its trailing -, as upstream.py does.
+        self.assertEqual(discovery.settings(self.resolved(jira("C:/r", {})), self.policy)["max_new"], 3)
+        self.assertEqual(discovery.settings(self.resolved(jira("C:/r", {"issue_type": "Task"})), self.policy)["max_new"], 3)
+        github = {"organization": "acme", "linear_project": "W", "repo": "C:/w",
+                  "matches": ["github:acme/w#"],
+                  "upstream": {"type": "github", "file": {}}, "discovery": {}}
+        self.assertEqual(discovery.settings(self.resolved(github), self.policy)["max_new"], 3)
         with self.assertRaisesRegex(discovery.DiscoveryError, "project_key"):
-            discovery.settings(jira("C:/r", {"project_key": " "}), self.policy)
+            discovery.settings(self.resolved(jira("C:/r", {"project_key": " "})), self.policy)
 
     def test_settings_refuses_an_entry_without_discovery(self):
         entry = native("C:/s")
@@ -92,12 +109,12 @@ class Settings(unittest.TestCase):
             discovery.settings(entry, self.policy)
 
     def test_settings_defaults_caps_and_lenses(self):
-        self.assertEqual(discovery.settings(native("C:/s"), self.policy),
+        self.assertEqual(discovery.settings(self.resolved(native("C:/s")), self.policy),
                          {"lenses": LENSES, "max_new": 3, "max_open": 10, "scorer_target": None})
 
     def test_entry_lenses_and_caps_override_the_policy(self):
-        got = discovery.settings(native("C:/s", lenses=["security"], max_new=1, max_open=4,
-                                        scorer={"target": {"providerInstanceId": "codex", "model": "gpt-6.1-sol"}}),
+        got = discovery.settings(self.resolved(native("C:/s", lenses=["security"], max_new=1, max_open=4,
+                                        scorer={"target": {"providerInstanceId": "codex", "model": "gpt-6.1-sol"}})),
                                  self.policy)
         self.assertEqual(got, {"lenses": ["security"], "max_new": 1, "max_open": 4,
                                "scorer_target": {"providerInstanceId": "codex", "model": "gpt-6.1-sol"}})
@@ -106,7 +123,7 @@ class Settings(unittest.TestCase):
         for bad in ({"max_new": -1}, {"max_open": "10"}, {"max_new": True}, {"lenses": []},
                     {"scorer": {"target": {"model": "x"}}}):
             with self.subTest(bad=bad), self.assertRaises(discovery.DiscoveryError):
-                discovery.settings(native("C:/s", **bad), self.policy)
+                discovery.settings(self.resolved(native("C:/s", **bad)), self.policy)
 
     def test_policy_defaults_match_the_spec(self):
         self.assertEqual(self.policy["weights"],
@@ -135,34 +152,51 @@ class Settings(unittest.TestCase):
 
 class Scorer(unittest.TestCase):
     def config(self, entry):
-        return {"linear_team": "Alves", "projects": [entry]}
+        return org_config(entry)
 
     def test_scorer_defaults_to_testing_risk_seat(self):
         entry = native("C:/s")
         entry["council"] = {"testing-risk": {"target": {"providerInstanceId": "codex", "model": "gpt-6.1-sol"}}}
-        self.assertEqual(discovery.scorer_seat(self.config(entry), entry, "claude-opus-5-5"),
+        import project as project_mod
+
+        resolved = project_mod.resolve_entry(self.config(entry), entry)
+        self.assertEqual(discovery.scorer_seat(self.config(entry), resolved, "claude-opus-5-5"),
                          {"providerInstanceId": "codex", "model": "gpt-6.1-sol"})
         bare = native("C:/s")
-        default = council.resolve(self.config(bare), bare["match"])["testing-risk"]["target"]
-        self.assertEqual(discovery.scorer_seat(self.config(bare), bare, "claude-opus-5-5"), default)
+        import project as project_mod2
+
+        bare_resolved = project_mod2.resolve_entry(self.config(bare), bare)
+        default = council.resolve(self.config(bare), "Side")["testing-risk"]["target"]
+        self.assertEqual(discovery.scorer_seat(self.config(bare), bare_resolved, "claude-opus-5-5"), default)
 
     def test_scorer_set_on_the_entry_wins(self):
         target = {"providerInstanceId": "claudeAgent", "model": "claude-sonnet-5-5"}
         entry = native("C:/s", scorer={"target": target})
-        self.assertEqual(discovery.scorer_seat(self.config(entry), entry, "gpt-6.2-sol"), target)
+        import project as project_mod
 
-    def test_scorer_of_a_shared_prefix_uses_its_own_entry(self):
+        resolved = project_mod.resolve_entry(self.config(entry), entry)
+        self.assertEqual(discovery.scorer_seat(self.config(entry), resolved, "gpt-6.2-sol"), target)
+
+    def test_scorer_uses_the_linear_project_council(self):
         one = jira("C:/r", {"project_key": "RTP"})
         two = {**jira("C:/q", {"project_key": "RTP"}), "linear_project": "Other",
+               "matches": ["OT-"],
                "council": {"testing-risk": {"target": {"providerInstanceId": "codex", "model": "gpt-6.1-sol"}}}}
-        config = {"linear_team": "Alves", "projects": [one, two]}
-        self.assertEqual(discovery.scorer_seat(config, two, "claude-opus-5-5")["model"], "gpt-6.1-sol")
+        config = org_config(one)
+        config["projects"].append(two)
+        import project as project_mod
+
+        resolved = project_mod.resolve_entry(config, two)
+        self.assertEqual(discovery.scorer_seat(config, resolved, "claude-opus-5-5")["model"], "gpt-6.1-sol")
 
     def test_scorer_same_model_as_discoverer_refuses(self):
         entry = native("C:/s", scorer={"target": {"providerInstanceId": "acpRegistry_github_copilot",
                                                   "model": "claude-opus-5.5"}})
+        import project as project_mod
+
+        resolved = project_mod.resolve_entry(self.config(entry), entry)
         with self.assertRaises(discovery.DiscoveryError) as caught:
-            discovery.scorer_seat(self.config(entry), entry, "claude-opus-5-5")
+            discovery.scorer_seat(self.config(entry), resolved, "claude-opus-5-5")
         self.assertIn("claude-opus-5.5", str(caught.exception))
         self.assertIn("claude-opus-5-5", str(caught.exception))
 
@@ -180,14 +214,20 @@ class Prepare(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def write_config(self, entry, encoding="utf-8-sig"):
+    def write_config(self, entry, org_defaults=None, encoding="utf-8-sig"):
+        organizations = {"acme": {"name": "Acme"}}
+        if org_defaults is not None:
+            organizations["acme"]["defaults"] = org_defaults
         path = self.root / "projects.json"
-        path.write_bytes(json.dumps({"linear_team": "Alves", "projects": [entry]}).encode(encoding))
+        path.write_bytes(json.dumps({"linear_team": "Alves",
+                                     "organizations": organizations,
+                                     "projects": [entry]}).encode(encoding))
         return path
 
-    def prepare(self, entry, linear, project="Side", encoding="utf-8-sig"):
+    def prepare(self, entry, linear, project="Side", encoding="utf-8-sig", org_defaults=None, extra=()):
+        path = self.write_config(entry, org_defaults, encoding)
         argv = ["prepare", "--linear-project", project, "--discoverer-model", "claude-opus-5-5",
-                "--date", "2026-11-27", "--out", str(self.out), "--config", str(self.write_config(entry, encoding))]
+                "--date", "2026-11-27", "--out", str(self.out), "--config", str(path), *extra]
         stdout, stderr = io.StringIO(), io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr):
             code = discovery.main(argv, linear=linear, clock=lambda: self.CLOCK)
@@ -204,16 +244,18 @@ class Prepare(unittest.TestCase):
         self.assertEqual(prepared["room"], 3)
         self.assertEqual(linear.calls, [("list_all", "Alves", "Side")])
         self.assertEqual(json.loads((self.out / "tickets.json").read_text(encoding="utf-8")), linear.tickets)
-        self.assertEqual(prepared["match"], "linear-project:Side")
+        self.assertEqual(prepared["matches"], [])
         self.assertEqual(prepared["linear_project"], "Side")
+        self.assertEqual(prepared["organization"], "acme")
+        self.assertEqual(prepared["organization_name"], "Acme")
+        self.assertNotIn("match", prepared)
         self.assertEqual(prepared["team"], "Alves")
         self.assertEqual(prepared["lens"], discovery.lens_for(date(2026, 11, 27), LENSES))
         self.assertEqual(prepared["max_candidates"], 5)
         self.assertEqual(prepared["upstream_type"], "linear")
         self.assertIs(prepared["native"], True)
         self.assertEqual(prepared["policy"], discovery.load_policy([]))
-        self.assertEqual(prepared["scorer"], council.resolve({"projects": [native("x")]},
-                                                             "linear-project:Side")["testing-risk"]["target"])
+        self.assertEqual(prepared["scorer"], council.resolve(org_config(native("x")), "Side")["testing-risk"]["target"])
 
     def test_prepare_with_a_full_backlog_has_no_room(self):
         linear = FakeLinear([ticket(f"ALV-{n}", "Backlog", ["discovered"]) for n in range(12)])
@@ -236,17 +278,16 @@ class Prepare(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["linear_project"], "Explore")
         self.assertEqual(json.loads(out)["upstream_type"], "jira")
+        self.assertEqual(json.loads(out)["matches"], ["RTP-"])
         self.assertIs(json.loads(out)["native"], False)
         self.assertEqual(linear.calls, [("list_all", "Alves", "Explore")])
 
-    def test_prepare_marks_a_native_entry_without_an_upstream_key(self):
-        # Step 4 skips the upstream search on `native`, so an entry with no `upstream` cannot fail it.
+    def test_prepare_native_needs_an_explicit_linear_upstream(self):
         entry = native(str(self.repo))
         del entry["upstream"]
-        code, out, err = self.prepare(entry, FakeLinear())
-        self.assertEqual(code, 0, err)
-        self.assertIs(json.loads(out)["native"], True)
-        self.assertIsNone(json.loads(out)["upstream_type"])
+        code, _, err = self.prepare(entry, FakeLinear())
+        self.assertEqual(code, 2)
+        self.assertIn("upstream", err)
 
     def test_prepare_passes_the_entrys_github_account(self):
         entry = native(str(self.repo))
@@ -255,13 +296,38 @@ class Prepare(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["github_account"], "Michael-Alves_fust")
 
-    def test_prepare_layers_the_entry_policy(self):
+    def test_prepare_layers_the_entrys_policy(self):
         policy = self.root / "policy.json"
         policy.write_text(json.dumps({"lenses": ["security"], "max_candidates": 2}), encoding="utf-8")
         code, out, err = self.prepare(native(str(self.repo), policy=str(policy)), FakeLinear())
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["lens"], "security")
         self.assertEqual(json.loads(out)["max_candidates"], 2)
+
+    def test_prepare_orders_policy_arrays_through_resolve_entry(self):
+        org_policy = self.root / "org-policy.json"
+        org_policy.write_text(json.dumps({"lenses": ["security"]}), encoding="utf-8")
+        proj_policy = self.root / "proj-policy.json"
+        proj_policy.write_text(json.dumps({"max_candidates": 2}), encoding="utf-8")
+        org_defaults = {"discovery": {"policy": str(org_policy)}}
+        entry = native(str(self.repo), policy=str(proj_policy))
+        code, out, err = self.prepare(entry, FakeLinear(), org_defaults=org_defaults)
+        self.assertEqual(code, 0, err)
+        prepared = json.loads(out)
+        self.assertEqual(prepared["lens"], "security")
+        self.assertEqual(prepared["max_candidates"], 2)
+
+    def test_prepare_force_discovery_opts_in_from_org_defaults(self):
+        org_defaults = {"discovery": {"max_new": 3, "max_open": 50}}
+        entry = native(str(self.repo))
+        del entry["discovery"]
+        code, _, err = self.prepare(entry, FakeLinear(), org_defaults=org_defaults)
+        self.assertEqual(code, 2)
+        self.assertIn("no discovery", err)
+        code, out, err = self.prepare(entry, FakeLinear(), org_defaults=org_defaults,
+                                      extra=("--force-discovery",))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["room"], 3)
 
     def test_prepare_expands_a_tilde_out_dir(self):
         home = self.root / "home"
@@ -344,8 +410,8 @@ class WorkDir(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
-        self.prepared = {"match": "linear-project:Side", "linear_project": "Side", "team": "Alves",
-                         "lens": "testing", "room": 3, "open_backlog": 0, "max_candidates": 5,
+        self.prepared = {"organization": "acme", "linear_project": "Side", "team": "Alves",
+                         "matches": [], "lens": "testing", "room": 3, "open_backlog": 0, "max_candidates": 5,
                          "since": "2026-11-26T09:30:15-03:00", "scorer": SEAT,
                          "policy": discovery.load_policy([]), "upstream_type": "linear"}
         self.write("prepare.json", self.prepared)

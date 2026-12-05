@@ -44,7 +44,7 @@ Resolve `<run-scripts>` to `~/.agents/skills/alves-factory-run/scripts` (or `../
    ```
 
    - Exit `2`: go to **Blocked** with the resolver's stderr message.
-   - If the printed `match` starts with `linear-project:` (a Native project), `upstream.type` is neither `jira` nor `github`, or `upstream.file` is missing: go to **Blocked** explaining that Team filing requires a `jira` or `github` Upstream tracker with `upstream.file` configured.
+   - If the printed entry omits `matches` (a Native Project), `upstream.type` is neither `jira` nor `github`, or `upstream.file` is missing: go to **Blocked** explaining that Team filing requires a `jira` or `github` Upstream tracker with `upstream.file` configured.
 
 3. **Check existing links.** Read `python <run-scripts>/linear.py comments <factory-ticket>` and inspect the ticket's `attachments`:
    - If a factory comment headed `## Filed upstream` names a ref that matches an attachment on this project's Upstream tracker: the ticket was already filed by the factory. Move it to **`Sent to Team`** (`linear.py set-state <factory-ticket> "Sent to Team"`; skip writes in `--dry-run`) without calling the Upstream tracker, and finish.

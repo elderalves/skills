@@ -15,11 +15,11 @@ SITE = "x.atlassian.net"
 
 
 def jira_entry(repo="C:/r", **file):
-    return {"match": "RTP-", "repo": repo, "linear_project": "Explore Frontend",
+    return {"organization": "acme", "matches": ["RTP-"], "repo": repo, "linear_project": "Explore Frontend",
             "upstream": {"type": "jira", "site": SITE, "file": {"project_key": "RTP", **file}}}
 
 
-GITHUB = {"match": "github:acme/widgets#", "repo": "C:/w", "github_account": "me",
+GITHUB = {"organization": "acme", "matches": ["github:acme/widgets#"], "repo": "C:/w", "github_account": "me",
           "upstream": {"type": "github", "file": {}}}
 
 
@@ -254,7 +254,9 @@ class Jira(unittest.TestCase):
         self.assertEqual((linear.posted, linear.updated, linear.linked), ([], [], []))
 
     def test_other_tracker_types_are_refused(self):
-        for entry in ({"match": "linear-project:X", "upstream": {"type": "linear"}}, {"match": "X-"}):
+        for entry in ({"organization": "acme", "linear_project": "Native",
+                       "upstream": {"type": "linear"}},
+                      {"organization": "acme", "linear_project": "Plain", "matches": ["X-"]}):
             with self.assertRaises(upstream.UpstreamError):
                 upstream.Upstream(entry, run=fake_runner({}))
 
@@ -671,7 +673,8 @@ class Cli(unittest.TestCase):
         root = Path(self.tmp.name)
         (root / "explore").mkdir()
         self.config = root / "projects.json"
-        data = json.dumps({"projects": [jira_entry(repo=str(root / "explore"))]})
+        data = json.dumps({"linear_team": "Alves", "organizations": {"acme": {"name": "Acme"}},
+                           "projects": [jira_entry(repo=str(root / "explore"))]})
         self.config.write_bytes(data.encode("utf-16"))
 
     def tearDown(self):
@@ -705,7 +708,8 @@ class Cli(unittest.TestCase):
     def test_cli_file_without_upstream_file_exits_2_and_search_still_runs(self):
         entry = jira_entry(repo=str(Path(self.tmp.name) / "explore"))
         del entry["upstream"]["file"]
-        self.config.write_text(json.dumps({"projects": [entry]}), encoding="utf-8")
+        self.config.write_text(json.dumps({"linear_team": "Alves", "organizations": {"acme": {"name": "Acme"}},
+                                           "projects": [entry]}), encoding="utf-8")
         runner = fake_runner({"acli jira auth status": (0, f"Site: {SITE}"),
                               "acli jira workitem search": (0, "[]")})
         linear = FakeLinear()

@@ -48,8 +48,7 @@ def destination(entry):
 def prepare(root, entry):
     root = Path(root)
     record = audit.load(root)
-    match = entry.get("match", "")
-    project = match.removeprefix("linear-project:") if match.startswith("linear-project:") else entry.get("linear_project")
+    project = entry.get("linear_project")
     if not isinstance(project, str) or project.casefold() != record["context"]["project"].casefold():
         raise ValueError("publication destination does not belong to this audit's configured project")
     config = destination(entry)

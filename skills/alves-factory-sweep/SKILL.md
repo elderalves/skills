@@ -1,7 +1,7 @@
 ---
 name: alves-factory-sweep
 description: Sweep of the alves factory. On a schedule, find factory work that fell through: runs that died mid-stage, triggers that never fired, triaged or assigned Upstream tickets with no Factory ticket, factory PRs that merged or closed, and repos whose GitHub account is not pinned. Restart, retrigger, block, close or pin each one, and start at most one triage. Use when a factory sweep trigger fires, or for /alves-factory-sweep.
-argument-hint: <match> [<match> ...] [--dry-run]
+argument-hint: <linear-project> [<linear-project> ...] [--dry-run]
 ---
 
 Run one **sweep**: a pass over the factory's record that catches what the event triggers missed. Triggers are webhooks into one runner, so a delivery can be lost (Linear stops retrying after three tries), a run can die mid-stage and leave its ticket in a status that says it is running, and nothing else watches a PR after it opens. The sweep finds each case from facts a script reads, fixes what a script can, and starts at most one run per pass. It never waits on a human. Terms follow the factory glossary (`~/.agents/docs/factory/GLOSSARY.md`); the Linear record, the trackers and the config are shared with `alves-factory-run`:
@@ -12,7 +12,7 @@ Run one **sweep**: a pass over the factory's record that catches what the event 
 
 ## Arguments
 
-- One or more `projects.json` entries, by their exact `match` value (`PCS-`, `linear-project:Gerador de Escala`). A match shared by several entries (one Upstream tracker feeding several repos, such as `RTP-`) selects them all, each read from its own Linear project; an entry whose repo is missing on this machine is skipped with a note. One sweep task covers a prefix, whichever repos it feeds.
+- One or more Projects, by Linear project name. Each sweeps every Match rule in its `matches[]`; a Match rule shared by sibling Projects in one Organization (one Upstream tracker feeding several repos, such as `RTP-`) is queried once across them; an entry whose repo is missing on this machine is skipped with a note. One sweep task covers a Linear project, whichever Match rules it holds. A Match rule never spans two Organizations.
 - `--dry-run`: plan the sweep and reply with it, writing nothing and starting nothing.
 
 ## Guardrails
@@ -28,7 +28,7 @@ Run one **sweep**: a pass over the factory's record that catches what the event 
 1. **Plan.** Resolve `<skill-dir>` to this skill's directory, then run:
 
    ```sh
-   python <skill-dir>/scripts/sweep.py plan --project <match> [--project <match> ...] --out ~/.alves-factory/sweep/last.json
+   python <skill-dir>/scripts/sweep.py plan --project <linear_project> [--project <linear_project> ...] --out ~/.alves-factory/sweep/last.json
    ```
 
    It reads the entries' Factory tickets (Up Next (Team), Ready, Planning, Plan Review, Plan Approved, In Progress, In Review, Team Review), including a Discovered ticket not yet filed upstream, which it treats as its own ref (its Linear identifier) until the factory's own Upstream link names one ([linear-record.md](../alves-factory-run/references/linear-record.md); a link the owner attached for context never counts) and, in a Linear project several entries share, reads only under the entry with `discovery`. In **Up Next (Team)**, it sweeps only unlinked non-Audit tickets (Discovered or manually created) for entries with `upstream.file` ([ADR 0020](../../docs/factory/adr/0020-team-filing-uses-a-dedicated-trigger.md)). It also reads each review-status ticket's factory PR on `factory/<ref slug>` with the entry's GitHub account ([config.md](../alves-factory-run/references/config.md#github-account)), and, once per Jira prefix, the open tickets assigned to the owner in the last `triage_window_days` with their triage records in `~/.alves-factory/triage/<ref slug>/triage.md` (treating a linked Factory ticket in **Sent to Team** as eligible to reopen via triage), and each entry's repo's Account pin ([config.md](../alves-factory-run/references/config.md#account-pin)). When `acli` is signed in to another site, Jira is skipped with a note ([trackers.md](../alves-factory-run/references/trackers.md)). Exit `2` is unusable config and exit `1` an API error: stop and reply with it. In a dry run, reply with the plan and stop.

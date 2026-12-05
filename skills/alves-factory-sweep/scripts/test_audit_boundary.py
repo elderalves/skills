@@ -5,15 +5,24 @@ import sweep
 from issue_kind import AUDIT_LABEL, AUDIT_MARKER
 
 
+def jira_entry(**fields):
+    entry = {"organization": "acme", "linear_project": "Demo", "repo": "/tmp/unused",
+             "matches": ["PCS-"], "upstream": {"type": "jira", "site": "example.atlassian.net"}}
+    entry.update(fields)
+    return entry
+
+
 class AuditBoundary(unittest.TestCase):
     def test_native_audit_is_not_implementation_in_any_status(self):
+        native = {"organization": "acme", "linear_project": "Demo", "repo": "/tmp/unused",
+                  "upstream": {"type": "linear"}}
         for state in sweep.SWEPT_STATES:
             ticket = {"identifier": "ALV-1", "state": state, "labels": [AUDIT_LABEL], "attachment_urls": []}
-            self.assertIsNone(sweep.ticket_ref(ticket, {"match": "linear-project:Demo"}))
+            self.assertIsNone(sweep.ticket_ref(ticket, native))
 
     def test_audit_in_up_next_team_is_ignored_even_with_upstream_file(self):
-        entry = {"match": "PCS-", "linear_project": "Agile Management",
-                 "upstream": {"type": "jira", "site": "x.atlassian.net", "file": {"project_key": "PCS"}}}
+        entry = jira_entry(linear_project="Agile Management",
+                           upstream={"type": "jira", "site": "x.atlassian.net", "file": {"project_key": "PCS"}})
         ticket = {"identifier": "ALV-1", "state": "Up Next (Team)", "labels": [AUDIT_LABEL], "attachment_urls": []}
         self.assertIsNone(sweep.ticket_ref(ticket, entry))
 
@@ -36,8 +45,7 @@ class AuditBoundary(unittest.TestCase):
             def find_by_url(self, url):
                 return self.linked
         linear = Linear()
-        entry = {"match": "PCS-", "repo": "/tmp/unused", "linear_project": "Demo",
-                 "upstream": {"type": "jira", "site": "example.atlassian.net"}}
+        entry = jira_entry()
         with patch.object(sweep, "jira_assigned", return_value=["PCS-1"]), \
                 patch.object(sweep, "triage_decision", return_value=None):
             for linked, expected in (([{"description": AUDIT_MARKER}], False),
@@ -46,3 +54,7 @@ class AuditBoundary(unittest.TestCase):
                 projects, notes = sweep.gather([entry], "Alves", sweep.DEFAULT_LIMITS, linear)
                 self.assertEqual(projects[0]["upstream"][0]["has_factory_ticket"], expected)
                 self.assertEqual(notes, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

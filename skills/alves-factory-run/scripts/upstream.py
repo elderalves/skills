@@ -181,23 +181,30 @@ class Upstream:
         if self.type == "jira":
             self.site = tracker.get("site")
             if not self.site:
-                raise ConfigError(f"{entry.get('match')!r}: upstream.site is not set")
+                raise ConfigError(f"{entry.get('linear_project')!r}: upstream.site is not set")
             filing = self.filing or {}
-            self.project_key = filing.get("project_key") or entry["match"].rstrip("-")
+            matches = entry.get("matches") or []
+            default_key = matches[0].rstrip("-") if matches and isinstance(matches[0], str) else None
+            self.project_key = filing.get("project_key") or default_key
+            if not self.project_key:
+                raise ConfigError(f"{entry.get('linear_project')!r}: a Jira project needs matches[] "
+                                  "or an explicit upstream.file.project_key")
             self.issue_type = filing.get("issue_type") or "Task"
             self.labels = list(filing.get("labels") or [])
             self.url_root = f"https://{self.site}/browse/"
             self.site_checked = False
         elif self.type == "github":
-            match = entry.get("match", "")
-            if not (match.startswith("github:") and match.endswith("#")):
-                raise ConfigError(f"a GitHub entry's match must be github:<owner>/<repo>#, not {match!r}")
-            self.repo = match[len("github:"):-1]
+            matches = entry.get("matches") or []
+            rule = matches[0] if len(matches) == 1 else ""
+            if not (isinstance(rule, str) and rule.startswith("github:") and rule.endswith("#")):
+                raise ConfigError("a GitHub entry needs exactly one github:<owner>/<repo># match, "
+                                  f"not {matches!r}")
+            self.repo = rule[len("github:"):-1]
             self.url_root = f"https://{GITHUB_HOST}/{self.repo}/issues/"
             self.account = account or entry.get("github_account")
             self.token = self.login = None
         else:
-            raise ConfigError(f"{entry.get('match')!r} has upstream.type {self.type!r}; "
+            raise ConfigError(f"{entry.get('linear_project')!r} has upstream.type {self.type!r}; "
                               "only jira and github tickets are filed upstream")
 
     # Running commands
@@ -250,7 +257,7 @@ class Upstream:
     def require_filing(self):
         """Filing needs the entry's `upstream.file` object: the owner's opt-in."""
         if self.filing is None:
-            raise ConfigError(f"{self.entry.get('match')!r} has no upstream.file object: the owner has not "
+            raise ConfigError(f"{self.entry.get('linear_project')!r} has no upstream.file object: the owner has not "
                               "opted in to filing Discovered tickets on this tracker (add \"file\": {} to "
                               "its upstream)")
 
